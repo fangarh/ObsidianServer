@@ -5,9 +5,15 @@ import hudson.model.StringParameterDefinition
 import hudson.tasks.ArtifactArchiver
 import hudson.tasks.Shell
 import jenkins.model.Jenkins
+import jenkins.model.JenkinsLocationConfiguration
 
 def jenkins = Jenkins.get()
 def isolated = System.getenv('R5_DISPOSABLE_EXECUTOR') == '1'
+def rootUrl = System.getenv('R5_JENKINS_ROOT_URL')
+if (rootUrl) JenkinsLocationConfiguration.get().setUrl(rootUrl)
+if (!isolated && System.getenv('R5_PRODUCT_LABEL') == System.getenv('R5_ANALYSIS_LABEL')) {
+    throw new IllegalStateException('Configure distinct product and analysis executor labels')
+}
 def settings = [
     ['obsidian-product', 'product', 'PRODUCT_SHA', 'out/product-*,out/*-readiness.log', 'R5_PRODUCT_LABEL'],
     ['obsidian-analysis', 'analysis', 'ANALYSIS_SHA', 'out/registration.json', 'R5_ANALYSIS_LABEL']
@@ -22,7 +28,7 @@ for (entry in settings) {
     job.setConcurrentBuild(false)
     def parameters = [new StringParameterDefinition(parameter, '', 'Full approved Git commit SHA')]
     if (script == 'analysis') {
-        parameters.add(new ChoiceParameterDefinition('ANALYSIS_MODE', ['bootstrap', 'refresh'], 'Analysis mode'))
+        parameters.add(new ChoiceParameterDefinition('ANALYSIS_MODE', ['bootstrap', 'refresh'] as String[], 'Analysis mode'))
     }
     job.addProperty(new ParametersDefinitionProperty(parameters))
     job.getBuildersList().add(new Shell('#!/usr/bin/env bash\nset -euo pipefail\nexec bash "$R5_JOB_SCRIPTS/' + script + '.sh"'))

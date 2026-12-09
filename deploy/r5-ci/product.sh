@@ -19,6 +19,7 @@ out="${WORKSPACE:?}/out"
 mkdir -p "$out"
 rm -f -- "$out"/product-*.tar.gz "$out"/product-*.sha256 "$out"/product-*.json "$out"/*-readiness.log
 cd "$work/source"
+if [[ ! -e tools/r1-docker/repositories.json ]]; then printf '[]\n' > tools/r1-docker/repositories.json; fi
 for package in . tools/r0-identity apps/server apps/worker apps/web; do
   (cd "$package" && npm ci --offline --ignore-scripts --no-audit --no-fund && npm run typecheck)
 done
@@ -32,10 +33,13 @@ npm run r0:check
 npm run r0:permalink
 (cd apps/server && node --import tsx --test test/*.test.ts)
 (cd apps/worker && npm test)
-(cd apps/web && npm test && npm run build)
+(cd apps/web && node --import ../server/node_modules/tsx/dist/loader.mjs --test test/*.test.ts && npm run build)
 
 mkdir "$work/release"
 tar -xf "$work/source.tar" -C "$work/release"
+if [[ ! -e $work/release/tools/r1-docker/repositories.json ]]; then
+  printf '[]\n' > "$work/release/tools/r1-docker/repositories.json"
+fi
 mkdir "$work/release/apps/web/dist"
 cp -a apps/web/dist/. "$work/release/apps/web/dist/"
 mkdir -p "$work/release/apps/server/node_modules"
