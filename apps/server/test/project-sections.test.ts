@@ -111,7 +111,8 @@ test("R2.4 upgrades existing projects and manages sections without changing revi
   const snapshot = async () => {
     const result = await pool.query(`
       SELECT (SELECT json_agg(d ORDER BY d.key) FROM documents d WHERE d.project_id = $1) AS documents,
-             (SELECT json_agg(r ORDER BY r.id) FROM document_revisions r WHERE r.project_id = $1) AS revisions,
+             (SELECT jsonb_agg(to_jsonb(r) - 'recorded_by_ci_run_id' ORDER BY r.id)
+              FROM document_revisions r WHERE r.project_id = $1) AS revisions,
              (SELECT json_agg(c ORDER BY c.id) FROM document_comments c WHERE c.project_id = $1) AS comments
     `, [legacy]);
     return result.rows[0];
@@ -121,6 +122,9 @@ test("R2.4 upgrades existing projects and manages sections without changing revi
   assert.equal(pendingMigrations[0], migration);
   assert.deepEqual(await Promise.all([migrate(pool), migrate(pool)]).then((runs) => runs.filter((run) => run.length)), [pendingMigrations]);
   assert.deepEqual(await snapshot(), before);
+  const unexpectedCiRecorder = await pool.query(
+    "SELECT 1 FROM document_revisions WHERE project_id = $1 AND recorded_by_ci_run_id IS NOT NULL", [legacy]);
+  assert.equal(unexpectedCiRecorder.rowCount, 0);
   app = await App.build({ databaseUrl: url.href,
     identity: { issuer, appOrigin: origin, clientId: "sections-test", clientSecret: "sections-test" },
     repositoryFixtureFile: fileURLToPath(new URL("../../../tools/r1-docker/repositories.json", import.meta.url)),
