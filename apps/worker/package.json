@@ -8,9 +8,11 @@
   "exports": "./src/symbols/SymbolLocator.ts",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
+    "ci:work": "node src/worker/ci-worker.ts",
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {
+    "@project-memory/contracts": "file:../../packages/contracts",
     "@willbooster/tree-sitter-kotlin": "26.1.1",
     "@willbooster/web-tree-sitter": "33.3.2",
     "typescript": "6.0.3"

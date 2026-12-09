@@ -6,3 +6,4 @@
 !apps/server/.npmrc
 !apps/server/src/**
 !apps/server/migrations/**
+!apps/worker/src/symbols/GitSnapshot.ts

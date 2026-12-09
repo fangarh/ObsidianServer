@@ -8,6 +8,10 @@ import { ServiceGrantService } from "../access/ServiceGrantService.ts";
 import { ArchitectureDocumentService } from "../architecture/ArchitectureDocumentService.ts";
 import { loadCodeLinkEvidence } from "../code/CodeLinkEvidence.ts";
 import { CodeLinkResolver } from "../code/CodeLinkResolver.ts";
+import { registerCiRoutes } from "../ci/CiRoutes.ts";
+import { CiRunService } from "../ci/CiRunService.ts";
+import { GeneratedDocumentPublisher } from "../ci/GeneratedDocumentPublisher.ts";
+import { readRepositorySources, RepositorySnapshot } from "../ci/RepositorySnapshot.ts";
 import { CommentRepository } from "../comments/CommentRepository.ts";
 import { registerCommentRoutes } from "../comments/CommentRoutes.ts";
 import { CommentService } from "../comments/CommentService.ts";
@@ -68,7 +72,8 @@ export const App = {
       const projectRepository = new ProjectRepository(pool);
       const repositoryUrls = new RepositoryUrls(appOrigin, config.gitea, (message) => app.log.warn(message));
       const projects = new ProjectService(projectRepository, repositoryFixture(config.repositoryFixtureFile, repositoryUrls));
-      const documents = new DocumentService(new DocumentRepository(pool));
+      const documentRepository = new DocumentRepository(pool);
+      const documents = new DocumentService(documentRepository);
       const comments = new CommentService(documents, new CommentRepository());
       await documents.backfillSearch();
       const evidence = await loadCodeLinkEvidence(config.sourceEvidenceFile, app.log);
@@ -83,6 +88,11 @@ export const App = {
       registerCommentRoutes(app, documents, comments, identity.resolve, appOrigin);
       const grants = new ServiceGrantService(pool);
       registerServiceGrantRoutes(app, grants, identity.resolve, appOrigin);
+      if (config.repositoryAnalysisSourcesFile) {
+        const snapshots = new RepositorySnapshot(await readRepositorySources(config.repositoryAnalysisSourcesFile));
+        const publisher = new GeneratedDocumentPublisher(documentRepository, documents, snapshots);
+        registerCiRoutes(app, pool, new CiRunService(pool, documentRepository, snapshots, publisher), appOrigin, identity.resolve);
+      }
 
       const trustedProxyAddress = config.mcpTrustedProxyAddress;
       if (trustedProxyAddress) {
@@ -106,7 +116,8 @@ export const App = {
                    AND to_regclass('section_prompt_bindings') IS NOT NULL AND to_regclass('section_generation_runs') IS NOT NULL
                    AND to_regclass('documents') IS NOT NULL AND to_regclass('document_revisions') IS NOT NULL
                    AND to_regclass('document_search') IS NOT NULL AND to_regclass('document_links') IS NOT NULL
-                   AND to_regclass('document_comments') IS NOT NULL AND to_regclass('document_comment_events') IS NOT NULL AS ready
+                   AND to_regclass('document_comments') IS NOT NULL AND to_regclass('document_comment_events') IS NOT NULL
+                   AND to_regclass('ci_runs') IS NOT NULL AND to_regclass('ci_document_checks') IS NOT NULL AS ready
           `);
           if (result.ready) return { status: "ready" };
         } catch (error) {

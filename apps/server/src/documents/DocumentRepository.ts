@@ -19,7 +19,8 @@ type SummaryRow = Omit<RevisionSummary, "recordedByUserId"> & { recordedByUserId
 type RevisionRow = SummaryRow & { projectId: ProjectId; key: DocumentKey; content: DocumentContent };
 export type PublishedHead = { revisionId: RevisionId | null; archived: boolean };
 export type PublishedMetadata = Pick<DocumentRevision, "id" | "kind" | "origin"> & { role: DocumentRevision["state"]["role"] };
-export type RevisionRecorder = ({ kind: "user"; userId: string } | { kind: "service"; grantId: string }) & {
+export type RevisionRecorder = ({ kind: "user"; userId: string } | { kind: "service"; grantId: string } |
+  { kind: "ci"; runId: string }) & {
   importId?: string;
 };
 type CurrentDocument = { key: DocumentKey; kind: DocumentRevision["kind"]; currentRevisionId: RevisionId };
@@ -111,7 +112,8 @@ export class DocumentRepository {
       SELECT ${revisionColumns} FROM document_revisions r
       WHERE r.project_id = $1 AND r.key = $2 AND r.id = $3 AND r.status = 'proposed'
         AND ($5::boolean OR r.origin = 'manual'
-          OR ($4::text IS NULL AND r.origin = 'vault-import' AND r.vault_import_id IS NOT NULL))
+          OR ($4::text IS NULL AND ((r.origin = 'vault-import' AND r.vault_import_id IS NOT NULL)
+            OR (r.origin = 'repository-analysis' AND r.recorded_by_ci_run_id IS NOT NULL))))
         AND ($4::text IS NULL OR (r.kind = $4 AND r.role = 'proposal'))
         AND $5::boolean = EXISTS (
           SELECT 1 FROM section_generation_runs g
@@ -179,6 +181,10 @@ export class DocumentRepository {
     if (recorder.importId !== undefined) {
       columns.push("vault_import_id");
       values.push(recorder.importId);
+    }
+    if (recorder.kind === "ci") {
+      columns.push("recorded_by_ci_run_id");
+      values.push(recorder.runId);
     }
     const { rows: [row] } = await client.query<RevisionRow>(`
       INSERT INTO document_revisions AS r (${columns.join(", ")})

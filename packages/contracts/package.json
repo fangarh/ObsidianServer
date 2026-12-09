@@ -12,6 +12,7 @@
     "./memory-mcp": "./src/memory-mcp.ts",
     "./prompts": "./src/prompts.ts",
     "./runs": "./src/runs.ts",
+    "./repository-analysis": "./src/repository-analysis.ts",
     "./sections": "./src/sections.ts",
     "./vault-import": "./src/vault-import.ts"
   },

@@ -10,5 +10,6 @@ RUN --mount=type=bind,from=npm-cache,target=/npm-cache \
     && npm ci --offline --omit=dev --ignore-scripts --no-audit --no-fund
 COPY apps/server/src/ src/
 COPY apps/server/migrations/ migrations/
+COPY apps/worker/src/symbols/GitSnapshot.ts /workspace/apps/worker/src/symbols/
 USER node
 CMD ["node", "--import", "tsx", "src/main.ts"]

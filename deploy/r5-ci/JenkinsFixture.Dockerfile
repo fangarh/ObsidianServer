@@ -1,0 +1,14 @@
+FROM node:24.18.0-bookworm AS javascript
+FROM jenkins/jenkins:2.580.3-alpine-jdk21
+
+USER root
+COPY --from=javascript /usr/local/bin/node /usr/local/bin/node
+COPY --from=javascript /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
+COPY --from=javascript /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2
+COPY --from=javascript /lib/x86_64-linux-gnu/libc.so.6 /lib/x86_64-linux-gnu/libdl.so.2 /lib/x86_64-linux-gnu/libm.so.6 /lib/x86_64-linux-gnu/libpthread.so.0 /lib/x86_64-linux-gnu/libgcc_s.so.1 /lib/x86_64-linux-gnu/libstdc++.so.6 /opt/r5-glibc/
+ENV LD_LIBRARY_PATH=/opt/r5-glibc
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && node --version && npm --version
+COPY deploy/r5-environment/jenkins-init.groovy /usr/share/jenkins/ref/init.groovy.d/10-security.groovy
+COPY deploy/r5-ci/jenkins-jobs.groovy /usr/share/jenkins/ref/init.groovy.d/20-jobs.groovy
+COPY deploy/r5-ci/*.sh /opt/r5-ci/
+USER jenkins

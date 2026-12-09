@@ -1,0 +1,4 @@
+**
+!deploy/r5-environment/jenkins-init.groovy
+!deploy/r5-ci/jenkins-jobs.groovy
+!deploy/r5-ci/*.sh

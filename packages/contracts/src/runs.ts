@@ -9,6 +9,7 @@ const fields = {
 
 export const RunKey = z.discriminatedUnion("mode", [
   z.strictObject({ ...fields, mode: z.literal("refresh"), snapshot: z.strictObject({ commitSha: CommitSha }) }),
+  z.strictObject({ ...fields, mode: z.literal("bootstrap"), snapshot: z.strictObject({ commitSha: CommitSha }) }),
   z.strictObject({
     ...fields,
     mode: z.literal("pr-review"),

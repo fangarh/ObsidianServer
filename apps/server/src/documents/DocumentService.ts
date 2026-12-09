@@ -246,6 +246,22 @@ export class DocumentService {
     return { status: "accepted", revision };
   }
 
+  async writeRepositoryAnalysis(
+    { client, projectId }: DocumentReadAccess, runId: string,
+    body: Pick<DocumentWrite, "key" | "expectedRevisionId" | "kind" | "markdown" | "sources">, status: RevisionStatus,
+  ): Promise<WriteResult> {
+    const { key, expectedRevisionId } = body;
+    const head = await this.#repository.lockHead(client, projectId, key, expectedRevisionId === null);
+    const currentRevisionId = head?.archived ? null : head?.revisionId ?? null;
+    if (!head || head.archived || expectedRevisionId !== currentRevisionId) return { status: "conflict", currentRevisionId };
+    const content = { markdown: body.markdown, sources: body.sources, codeSymbols: [] };
+    const state: DocumentRevision["state"] = status === "published"
+      ? { role: "fact", verification: "verified" } : { role: "proposal", verification: "unverified" };
+    const revision = await this.#saveRevision(client, { ...body, ...content, projectId, origin: "repository-analysis", state },
+      status, JSON.stringify(content), fingerprintOf(["repository-analysis/v1", runId, content]), null, { kind: "ci", runId });
+    return { status: "accepted", revision };
+  }
+
   async mcpPropose(access: McpDocumentWriteAccess, input: ProposeInput): Promise<WriteReceipt> {
     assertWriteAccess(access, input, "document:propose");
     const { client, projectId } = access;
