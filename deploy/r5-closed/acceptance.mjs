@@ -105,10 +105,10 @@ if (action === "seed") {
       assert.equal(proposed.key, key);
       const path = project + "/documents/architecture%2Fci";
       await call("GET", path, 404);
-      const receipt = await call("GET", `${path}?revisionId=${proposed.revisionId}`, 200);
-      assert.ok(receipt.revision.sources.length > 0);
-      assert.ok(receipt.revision.sources.every(({ commitSha }) => commitSha === run.request.commitSha));
-      printable({ run, review, sources: receipt.revision.sources });
+      const revision = await call("GET", `${path}?revisionId=${proposed.revisionId}`, 200);
+      assert.ok(revision.sources.length > 0);
+      assert.ok(revision.sources.every(({ commitSha }) => commitSha === run.request.commitSha));
+      printable({ run, review, sources: revision.sources });
     } else {
       await call("GET", project + "/documents/architecture%2Fci", 404);
       printable({ run, review });
@@ -122,13 +122,13 @@ if (action === "seed") {
     assert.equal(finished.hermesCallId, initial.hermesCallId);
     assert.ok(finished.hermesCallId);
     assert.deepEqual(await call("POST", runUrl, 200, input), finished);
-    const current = (await call("GET", doc, 200)).revision;
+    const current = await call("GET", doc, 200);
     assert.equal(current.id, input.expectedRevisionId);
     assert.equal(current.markdown, baseline);
     if (argument === "proposed") {
       assert.match(finished.hermesCompletionId, /^chatcmpl-/u);
       assert.ok(finished.proposalRevisionId);
-      const { revision } = await call("GET", finished.proposalHref, 200);
+      const revision = await call("GET", finished.proposalHref, 200);
       assert.ok(revision.markdown.endsWith(suffix));
       assert.notEqual(revision.markdown, baseline);
       assert.equal(revision.generationProvenance[0].system.versionId, input.system.versionId);

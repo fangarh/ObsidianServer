@@ -22,6 +22,7 @@ config = {
               "context_length": int(context), "key_env": "R5_QWEN_API_KEY"},
     "platform_toolsets": {"api_server": []},
     "memory": {"memory_enabled": False, "user_profile_enabled": False},
+    "auxiliary": {"title_generation": {"enabled": False}},
 }
 for name, data in {"config.yaml": json.dumps(config, indent=2), ".env": f"R5_QWEN_API_KEY={key}\n"}.items():
     temporary = home / f"{name}.next"
