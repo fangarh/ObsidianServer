@@ -10,6 +10,7 @@ RUN --mount=type=bind,from=npm-cache,target=/npm-cache \
     cp -a /npm-cache/. /root/.npm/ \
     && npm ci --offline --omit=dev --ignore-scripts --no-audit --no-fund
 RUN ln -s /workspace/apps/worker/node_modules /workspace/node_modules
+RUN node --input-type=module -e "await import('@project-memory/contracts/repository-analysis')"
 COPY apps/worker/src/ src/
 USER node
 CMD ["node", "src/worker/ci-worker.ts"]

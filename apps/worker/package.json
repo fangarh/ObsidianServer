@@ -3,7 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24 <25", "npm": ">=11 <12" },
+  "engines": {
+    "node": ">=24 <25",
+    "npm": ">=11 <12"
+  },
   "packageManager": "npm@11.16.0",
   "exports": "./src/symbols/SymbolLocator.ts",
   "scripts": {
@@ -15,7 +18,8 @@
     "@project-memory/contracts": "file:../../packages/contracts",
     "@willbooster/tree-sitter-kotlin": "26.1.1",
     "@willbooster/web-tree-sitter": "33.3.2",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "24.19.4"
