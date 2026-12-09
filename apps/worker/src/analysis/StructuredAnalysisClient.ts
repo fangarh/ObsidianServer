@@ -2,9 +2,9 @@ import { readFile } from "node:fs/promises";
 import { AnalysisOutput } from "@project-memory/contracts/repository-analysis";
 import type { AnalysisInput } from "@project-memory/contracts/repository-analysis";
 
-export interface StructuredAnalysisClient {
+export interface StructuredAnalysisClient<Input = AnalysisInput> {
   readonly hermes?: true;
-  analyze(input: AnalysisInput, callId: string, recordCompletion: (id: string) => void): Promise<unknown>;
+  analyze(input: Input, callId: string, recordCompletion: (id: string) => void): Promise<unknown>;
 }
 
 export async function readAnalysisFixtures(path: string): Promise<StructuredAnalysisClient> {

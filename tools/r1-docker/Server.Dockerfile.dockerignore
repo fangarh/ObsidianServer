@@ -8,3 +8,5 @@
 !apps/server/migrations/**
 !apps/worker/src/symbols/GitSnapshot.ts
 !apps/worker/src/analysis/HermesClient.ts
+!apps/worker/src/review/CiReportWriter.ts
+!apps/worker/src/review/FindingEvidenceValidator.ts

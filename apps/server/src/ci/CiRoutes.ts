@@ -1,4 +1,5 @@
 import { ProjectId } from "@project-memory/contracts/ids";
+import { PrReviewRequest, PullRequestId, ReviewCompletion } from "@project-memory/contracts/pr-review";
 import { AnalysisCompletion, RegistrationRequest } from "@project-memory/contracts/repository-analysis";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
@@ -9,10 +10,12 @@ import type { ProjectActor } from "../access/ProjectAccessPolicy.ts";
 import { inTransaction } from "../db/Pool.ts";
 import { GrantRequest, forbidden, issueCiGrant, revokeCiGrant } from "./CiGrants.ts";
 import type { CiRunService } from "./CiRunService.ts";
+import type { PrReviewService } from "./PrReviewService.ts";
 
 const invalid = () => new ProjectError(400, "Invalid request");
 const unauthorized = () => new ProjectError(401, "Unauthorized");
 const completionBody = z.strictObject({ leaseId: z.uuid(), completion: AnalysisCompletion });
+const reviewCompletionBody = z.strictObject({ leaseId: z.uuid(), completion: ReviewCompletion });
 
 function parse<Schema extends z.ZodType>(schema: Schema, value: unknown): z.output<Schema> {
   const parsed = schema.safeParse(value);
@@ -27,7 +30,7 @@ function token(request: FastifyRequest) {
 }
 
 export function registerCiRoutes(
-  app: FastifyInstance, pool: Pool, service: CiRunService, origin: string,
+  app: FastifyInstance, pool: Pool, service: CiRunService, pr: PrReviewService, origin: string,
   resolve: (request: FastifyRequest, client?: PoolClient) => Promise<ProjectActor | null>,
 ) {
   async function asMaintainer<Result>(
@@ -76,6 +79,25 @@ export function registerCiRoutes(
     routes.post<{ Params: { id: string } }>("/internal/ci/runs/:id/result", { bodyLimit: 2_500_000 }, async (request) => {
       const { leaseId, completion } = parse(completionBody, request.body);
       return service.finish(token(request), parse(z.uuid(), request.params.id), leaseId, completion);
+    });
+    routes.post("/api/v1/ci/pr-reviews", async (request, reply) => {
+      const { run, existing } = await pr.register(token(request), parse(PrReviewRequest, request.body));
+      return reply.code(existing ? 200 : 201).send(run);
+    });
+    routes.get<{ Params: { id: string } }>("/api/v1/ci/pr-reviews/:id", (request) =>
+      pr.status(token(request), parse(z.uuid(), request.params.id)));
+    routes.get<{ Params: { pullRequestId: string } }>("/api/v1/ci/pr-reviews/current/:pullRequestId", (request) =>
+      pr.current(token(request), parse(PullRequestId, request.params.pullRequestId)));
+    routes.get<{ Params: { projectId: string; id: string } }>("/api/v1/projects/:projectId/ci-pr-reviews/:id", (request) =>
+      asMaintainer(request, (client, userId) => pr.history(client, parse(ProjectId, request.params.projectId),
+        userId, parse(z.uuid(), request.params.id)), false));
+    routes.post("/internal/ci/pr-reviews/claim", async (request, reply) => {
+      const claim = await pr.claim(token(request));
+      return claim ?? reply.code(204).send();
+    });
+    routes.post<{ Params: { id: string } }>("/internal/ci/pr-reviews/:id/result", { bodyLimit: 32_000 }, async (request) => {
+      const { leaseId, completion } = parse(reviewCompletionBody, request.body);
+      return pr.finish(token(request), parse(z.uuid(), request.params.id), leaseId, completion);
     });
   });
 }

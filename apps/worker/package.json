@@ -12,9 +12,11 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "ci:work": "node src/worker/ci-worker.ts",
+    "ci:review": "node src/review/ci-review.ts",
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
     "@project-memory/contracts": "file:../../packages/contracts",
     "@willbooster/tree-sitter-kotlin": "26.1.1",
     "@willbooster/web-tree-sitter": "33.3.2",

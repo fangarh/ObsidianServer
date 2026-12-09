@@ -75,7 +75,8 @@ export type AnalysisInput = {
 
 export const RegistrationScope = z.strictObject({
   job: identifier, logBase: RunUrl.refine((value) => value.endsWith("/")),
-  modes: z.array(AnalysisMode).min(1).max(2), ref: RepositoryRef,
+  modes: z.array(z.enum(["bootstrap", "refresh", "pr-review"])).min(1).max(2)
+    .refine((modes) => !modes.includes("pr-review") || modes.length === 1), ref: RepositoryRef,
 });
 export const WorkerScope = z.strictObject({
   targets: z.array(z.strictObject({ key: DocumentKey, kind: DocumentKind, publish: z.boolean().default(false) }))

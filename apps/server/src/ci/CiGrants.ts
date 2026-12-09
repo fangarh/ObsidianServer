@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { ProjectId, RepositoryBinding } from "@project-memory/contracts/ids";
+import { ReviewWorkerScope, prReviewProfile } from "@project-memory/contracts/pr-review";
 import { ProfileVersion, RegistrationScope, RepositoryRef, WorkerScope } from "@project-memory/contracts/repository-analysis";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -9,7 +10,7 @@ import { lockProjectMemberRole } from "../projects/ProjectRepository.ts";
 const fields = { profileVersion: ProfileVersion, expiresInSeconds: z.int().min(1).max(86_400).default(3600) };
 export const GrantRequest = z.discriminatedUnion("action", [
   z.strictObject({ ...fields, action: z.literal("register"), scope: RegistrationScope }),
-  z.strictObject({ ...fields, action: z.literal("work"), scope: WorkerScope }),
+  z.strictObject({ ...fields, action: z.literal("work"), scope: z.union([WorkerScope, ReviewWorkerScope]) }),
 ]);
 export type GrantRequest = z.infer<typeof GrantRequest>;
 type Grant = {
@@ -46,6 +47,8 @@ export async function issueCiGrant(client: PoolClient, projectId: ProjectId, use
   const binding = await ciBinding(client, projectId);
   ProjectAccessPolicy.assertMaintainsProject(binding && await lockProjectMemberRole(client, projectId, userId));
   if (!binding) throw forbidden();
+  const review = request.action === "register" ? request.scope.modes.includes("pr-review") : "mode" in request.scope;
+  if (review !== (request.profileVersion === prReviewProfile) || (review && binding.provider !== "gitea")) throw forbidden();
   if (request.action === "register" &&
       RepositoryRef.safeParse(`refs/heads/${binding.defaultBranch}`).data !== request.scope.ref) throw forbidden();
   const token = (request.action === "register" ? "pmci_" : "pmcw_") + randomBytes(32).toString("base64url");

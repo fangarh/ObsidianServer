@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ProjectId } from "@project-memory/contracts/ids";
+import { prReviewProfile } from "@project-memory/contracts/pr-review";
 import { RegistrationScope, WorkerScope } from "@project-memory/contracts/repository-analysis";
 import type { AnalysisCompletion, AnalysisInput, RegistrationRequest } from "@project-memory/contracts/repository-analysis";
 import type { Pool, PoolClient } from "pg";
@@ -25,11 +26,12 @@ const conflict = (message: string) => new ProjectError(409, message);
 const missing = () => new ProjectError(404, "Run not found");
 const receipt = ({ id, request, status, result }: Run) => ({ id, request, status, result });
 
-async function lockCiProject(client: PoolClient, projectId: ProjectId) {
+export async function lockCiProject(client: PoolClient, projectId: ProjectId) {
   await client.query("SELECT pg_advisory_xact_lock(150242, hashtext($1::text))", [projectId]);
 }
 
-function withinRegistrationScope(grant: Awaited<ReturnType<typeof ciGrant>>, request: RegistrationRequest) {
+export function withinRegistrationScope(grant: Awaited<ReturnType<typeof ciGrant>>,
+  request: Omit<RegistrationRequest, "commitSha" | "mode"> & { mode: RegistrationRequest["mode"] | "pr-review" }) {
   const { job, logBase, modes, ref } = RegistrationScope.parse(grant.scope);
   return grant.projectId === request.projectId && grant.profileVersion === request.profileVersion &&
     job === request.job && ref === request.ref && modes.includes(request.mode) &&
@@ -117,6 +119,7 @@ export class CiRunService {
   async claim(token: string) {
     const claim = await inTransaction(this.#pool, async (client) => {
       const grant = await ciGrant(client, token, "work");
+      if (grant.profileVersion === prReviewProfile) throw forbidden();
       const binding = await ciBinding(client, grant.projectId);
       if (!binding || binding.version !== grant.bindingVersion) throw forbidden();
       const { rows: [run] } = await client.query<Run>(`
@@ -185,6 +188,7 @@ export class CiRunService {
   finish(token: string, id: string, leaseId: string, completion: AnalysisCompletion) {
     return inTransaction(this.#pool, async (client) => {
       const grant = await ciGrant(client, token, "work", true);
+      if (grant.profileVersion === prReviewProfile) throw forbidden();
       const binding = await ciBinding(client, grant.projectId);
       await lockCiProject(client, grant.projectId);
       const { rows: [run] } = await client.query<Run & { exact: boolean }>(`

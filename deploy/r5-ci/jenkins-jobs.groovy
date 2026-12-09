@@ -16,7 +16,8 @@ if (!isolated && System.getenv('R5_PRODUCT_LABEL') == System.getenv('R5_ANALYSIS
 }
 def settings = [
     ['obsidian-product', 'product', 'PRODUCT_SHA', 'out/product-*,out/*-readiness.log', 'R5_PRODUCT_LABEL'],
-    ['obsidian-analysis', 'analysis', 'ANALYSIS_SHA', 'out/registration.json', 'R5_ANALYSIS_LABEL']
+    ['obsidian-analysis', 'analysis', 'ANALYSIS_SHA', 'out/registration.json', 'R5_ANALYSIS_LABEL'],
+    ['obsidian-pr-review', 'pr-review', 'PR_HEAD_SHA', 'out/review/*', 'R5_ANALYSIS_LABEL']
 ]
 for (entry in settings) {
     def (name, script, parameter, artifacts, labelVariable) = entry
@@ -29,6 +30,10 @@ for (entry in settings) {
     def parameters = [new StringParameterDefinition(parameter, '', 'Full approved Git commit SHA')]
     if (script == 'analysis') {
         parameters.add(new ChoiceParameterDefinition('ANALYSIS_MODE', ['bootstrap', 'refresh'] as String[], 'Analysis mode'))
+    }
+    if (script == 'pr-review') {
+        parameters.add(new StringParameterDefinition('PR_NUMBER', '', 'Gitea pull request number'))
+        parameters.add(new StringParameterDefinition('PR_BASE_SHA', '', 'Full target branch Git SHA from Gitea'))
     }
     job.addProperty(new ParametersDefinitionProperty(parameters))
     job.getBuildersList().add(new Shell('#!/usr/bin/env bash\nset -euo pipefail\nexec bash "$R5_JOB_SCRIPTS/' + script + '.sh"'))

@@ -12,6 +12,7 @@ import { CodeLinkResolver } from "../code/CodeLinkResolver.ts";
 import { registerCiRoutes } from "../ci/CiRoutes.ts";
 import { CiRunService } from "../ci/CiRunService.ts";
 import { GeneratedDocumentPublisher } from "../ci/GeneratedDocumentPublisher.ts";
+import { PrReviewService } from "../ci/PrReviewService.ts";
 import { readRepositorySources, RepositorySnapshot } from "../ci/RepositorySnapshot.ts";
 import { CommentRepository } from "../comments/CommentRepository.ts";
 import { registerCommentRoutes } from "../comments/CommentRoutes.ts";
@@ -98,7 +99,8 @@ export const App = {
       if (config.repositoryAnalysisSourcesFile) {
         const snapshots = new RepositorySnapshot(await readRepositorySources(config.repositoryAnalysisSourcesFile));
         const publisher = new GeneratedDocumentPublisher(documentRepository, documents, snapshots);
-        registerCiRoutes(app, pool, new CiRunService(pool, documentRepository, snapshots, publisher), appOrigin, identity.resolve);
+        registerCiRoutes(app, pool, new CiRunService(pool, documentRepository, snapshots, publisher),
+          new PrReviewService(pool, documentRepository, snapshots, appOrigin), appOrigin, identity.resolve);
       }
 
       const trustedProxyAddress = config.mcpTrustedProxyAddress;
@@ -124,7 +126,8 @@ export const App = {
                    AND to_regclass('documents') IS NOT NULL AND to_regclass('document_revisions') IS NOT NULL
                    AND to_regclass('document_search') IS NOT NULL AND to_regclass('document_links') IS NOT NULL
                    AND to_regclass('document_comments') IS NOT NULL AND to_regclass('document_comment_events') IS NOT NULL
-                   AND to_regclass('ci_runs') IS NOT NULL AND to_regclass('ci_document_checks') IS NOT NULL AS ready
+                   AND to_regclass('ci_runs') IS NOT NULL AND to_regclass('ci_document_checks') IS NOT NULL
+                   AND to_regclass('ci_pr_runs') IS NOT NULL AS ready
           `);
           if (result.ready) return { status: "ready" };
         } catch (error) {

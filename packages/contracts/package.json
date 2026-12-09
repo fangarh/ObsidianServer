@@ -11,6 +11,7 @@
     "./knowledge": "./src/knowledge.ts",
     "./memory-mcp": "./src/memory-mcp.ts",
     "./prompts": "./src/prompts.ts",
+    "./pr-review": "./src/pr-review.ts",
     "./runs": "./src/runs.ts",
     "./repository-analysis": "./src/repository-analysis.ts",
     "./sections": "./src/sections.ts",

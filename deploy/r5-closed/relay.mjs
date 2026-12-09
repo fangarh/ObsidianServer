@@ -4,7 +4,9 @@ import { createServer } from "node:https";
 
 const route = process.argv[2];
 const options = {
-  worker: { host: "server", port: 3000, path: /^\/internal\/ci\/(?:claim|runs\/[0-9a-f-]{36}\/result)$/u, timeout: 125_000 },
+  worker: { host: "server", port: 3000,
+    path: /^\/internal\/ci\/(?:claim|runs\/[0-9a-f-]{36}\/result|pr-reviews\/(?:claim|[0-9a-f-]{36}\/result))$/u,
+    timeout: 125_000 },
   hermes: { host: "127.0.0.1", port: 8642, path: /^\/v1\/chat\/completions$/u, timeout: 485_000 },
 }[route];
 if (!options) throw new Error("Unknown relay route");

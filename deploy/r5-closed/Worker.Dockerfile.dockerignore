@@ -1,6 +1,7 @@
 **
 !packages/contracts/package.json
 !packages/contracts/src/**
+!packages/cli/src/memory/McpMemoryClient.ts
 !apps/worker/package.json
 !apps/worker/package-lock.json
 !apps/worker/src/**

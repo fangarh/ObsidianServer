@@ -3,6 +3,7 @@ FROM ${NODE_IMAGE}
 WORKDIR /workspace
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/contracts/src/ packages/contracts/src/
+COPY packages/cli/src/memory/McpMemoryClient.ts packages/cli/src/memory/
 WORKDIR /workspace/apps/worker
 COPY apps/worker/package.json apps/worker/package-lock.json ./
 RUN --mount=type=bind,from=npm-cache,target=/npm-cache \

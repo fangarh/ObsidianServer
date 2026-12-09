@@ -28,6 +28,15 @@ export class McpToolError extends Error {
   }
 }
 
+export class McpTransportError extends Error {
+  readonly status?: number;
+
+  constructor(tool: Tool, status?: number) {
+    super(`MCP ${tool} request failed${status === undefined ? "" : ` (HTTP ${status})`}`);
+    this.status = status;
+  }
+}
+
 function parseText(text: string | undefined) {
   if (text === undefined) return undefined;
   try { return JSON.parse(text) as unknown; }
@@ -125,7 +134,7 @@ export class McpMemoryClient {
     try { return await operation(); }
     catch (error) {
       const status = error instanceof UnauthorizedError ? 401 : error instanceof SdkHttpError ? error.status : undefined;
-      throw new Error(`MCP ${tool} request failed${status === undefined ? "" : ` (HTTP ${status})`}`);
+      throw new McpTransportError(tool, status);
     }
   }
 }

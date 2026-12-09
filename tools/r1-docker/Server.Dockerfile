@@ -13,5 +13,6 @@ COPY apps/server/src/ src/
 COPY apps/server/migrations/ migrations/
 COPY apps/worker/src/symbols/GitSnapshot.ts /workspace/apps/worker/src/symbols/
 COPY apps/worker/src/analysis/HermesClient.ts /workspace/apps/worker/src/analysis/
+COPY apps/worker/src/review/CiReportWriter.ts apps/worker/src/review/FindingEvidenceValidator.ts /workspace/apps/worker/src/review/
 USER node
 CMD ["node", "--import", "tsx", "src/main.ts"]
