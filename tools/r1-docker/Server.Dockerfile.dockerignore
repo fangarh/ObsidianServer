@@ -7,3 +7,4 @@
 !apps/server/src/**
 !apps/server/migrations/**
 !apps/worker/src/symbols/GitSnapshot.ts
+!apps/worker/src/analysis/HermesClient.ts

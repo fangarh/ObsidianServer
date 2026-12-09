@@ -99,6 +99,11 @@ export async function runGeneration(input: RunInput) {
   const body: unknown = await response.json();
   return { status: response.status, run: isRun(body) ? body : undefined };
 }
+export async function generationStatus(projectId: string, runId: string, signal: AbortSignal) {
+  const response = await fetch(`${generationPath(projectId)}/runs/${runId}`, { ...requestOptions, signal });
+  const body: unknown = await response.json();
+  return { status: response.status, run: isRun(body) ? body : undefined };
+}
 export async function publishGenerated(projectId: string, runId: string, expectedRevisionId: string) {
   const response = await change(`${generationPath(projectId)}/runs/${runId}/publish`, "POST", { expectedRevisionId });
   if (!response.ok) return { status: response.status };

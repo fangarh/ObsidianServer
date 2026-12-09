@@ -1,5 +1,6 @@
 import Fastify from "fastify";
 import { DatabaseError } from "pg";
+import { connectHermes } from "../../../worker/src/analysis/HermesClient.ts";
 import { createIdentity } from "../access/Identity.ts";
 import { createMcpReadAccess } from "../access/McpReadAccess.ts";
 import { ProjectError } from "../access/ProjectAccessPolicy.ts";
@@ -20,6 +21,7 @@ import { createPool } from "../db/Pool.ts";
 import { DocumentRepository } from "../documents/DocumentRepository.ts";
 import { registerDocumentRoutes } from "../documents/DocumentRoutes.ts";
 import { DocumentService } from "../documents/DocumentService.ts";
+import { HermesSectionAnalyzer } from "../generation/HermesSectionAnalyzer.ts";
 import { SectionGeneration, sectionAnalysisFixture } from "../generation/SectionGeneration.ts";
 import type { SectionAnalyzer } from "../generation/SectionGeneration.ts";
 import { registerSectionGenerationRoutes } from "../generation/SectionGenerationRoutes.ts";
@@ -61,7 +63,11 @@ export const App = {
     });
 
     const pool = createPool(config.databaseUrl);
-    app.addHook("onClose", async () => pool.end());
+    let generation: SectionGeneration | undefined;
+    app.addHook("onClose", async () => {
+      await generation?.drain();
+      await pool.end();
+    });
 
     try {
       const identity = createIdentity(pool, config.identity);
@@ -80,8 +86,9 @@ export const App = {
       registerProjectRoutes(app, projects, identity.resolve, appOrigin);
       const prompts = new PromptService(pool);
       registerPromptRoutes(app, prompts, identity.resolve, appOrigin);
-      const generation = new SectionGeneration(pool, documents, prompts,
-        analyzer ?? (config.sectionGenerationFixture ? sectionAnalysisFixture : undefined));
+      const configured = config.hermes ? new HermesSectionAnalyzer(await connectHermes(config.hermes))
+        : config.sectionGenerationFixture ? sectionAnalysisFixture : undefined;
+      generation = new SectionGeneration(pool, documents, prompts, analyzer ?? configured);
       registerSectionGenerationRoutes(app, generation, documents, prompts, identity.resolve, appOrigin);
       registerDocumentRoutes(app, documents, identity.resolve, appOrigin, new ArchitectureDocumentService(documents),
         new CodeLinkResolver(documents, projectRepository, repositoryUrls, evidence));

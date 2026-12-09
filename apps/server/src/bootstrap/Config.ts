@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readHermesConfig } from "../../../worker/src/analysis/HermesClient.ts";
 import type { IdentityConfig } from "../access/Identity.ts";
 import { databaseUrl } from "../db/Pool.ts";
 import type { GiteaSettings } from "../projects/RepositoryUrls.ts";
@@ -12,6 +13,7 @@ export type AppConfig = {
   mcpTrustedProxyAddress?: string;
   sectionGenerationFixture?: boolean;
   repositoryAnalysisSourcesFile?: string;
+  hermes?: ReturnType<typeof readHermesConfig>;
 };
 
 const settings = z.object({
@@ -37,6 +39,8 @@ export function readConfig(env = process.env) {
     throw new Error(`Invalid or missing environment settings: ${invalid.join(", ")}`);
   }
   const value = parsed.data;
+  const hermes = readHermesConfig(env);
+  if (hermes && value.R26_GENERATION_FIXTURE) throw new Error("Choose one section generation executor");
   const appConfig: AppConfig = {
     databaseUrl: databaseUrl(env),
     repositoryFixtureFile: value.R1_REPOSITORY_FIXTURE_FILE,
@@ -44,6 +48,7 @@ export function readConfig(env = process.env) {
     mcpTrustedProxyAddress: value.R41_MCP_TRUSTED_PROXY_ADDRESS,
     sectionGenerationFixture: value.R26_GENERATION_FIXTURE === "enabled",
     repositoryAnalysisSourcesFile: value.R5_ANALYSIS_SOURCES_FILE,
+    hermes,
     gitea: value.R32_GITEA_INSTANCE_ID === undefined && value.R32_GITEA_BASE_URL === undefined ? undefined : {
       instanceId: value.R32_GITEA_INSTANCE_ID, baseUrl: value.R32_GITEA_BASE_URL,
     },

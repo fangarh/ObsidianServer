@@ -3,6 +3,7 @@ import type { ProjectId } from "@project-memory/contracts/ids";
 import { RegistrationScope, WorkerScope } from "@project-memory/contracts/repository-analysis";
 import type { AnalysisCompletion, AnalysisInput, RegistrationRequest } from "@project-memory/contracts/repository-analysis";
 import type { Pool, PoolClient } from "pg";
+import { hermesRepositoryProfile } from "../../../worker/src/analysis/HermesClient.ts";
 import { ProjectAccessPolicy, ProjectError } from "../access/ProjectAccessPolicy.ts";
 import { inTransaction } from "../db/Pool.ts";
 import type { DocumentRepository } from "../documents/DocumentRepository.ts";
@@ -135,8 +136,9 @@ export class CiRunService {
       const leaseId = randomUUID();
       await client.query(`
         UPDATE ci_runs SET status = 'running', worker_grant_id = $2, lease_id = $3,
-          lease_until = clock_timestamp() + interval '5 minutes', bases = $4 WHERE id = $1
-      `, [run.id, grant.id, leaseId, JSON.stringify(baseList.map(({ key, expectedRevisionId }) => ({ key, expectedRevisionId })))]);
+          lease_until = clock_timestamp() + $5::integer * interval '1 minute', bases = $4 WHERE id = $1
+      `, [run.id, grant.id, leaseId, JSON.stringify(baseList.map(({ key, expectedRevisionId }) => ({ key, expectedRevisionId }))),
+        run.request.profileVersion === hermesRepositoryProfile ? 10 : 5]);
       return { run, leaseId, targets, baseList };
     });
     if (!claim) return null;
@@ -196,11 +198,16 @@ export class CiRunService {
         return receipt(run);
       }
       if (!run.leaseActive) throw conflict("Lease expired");
+      if (run.request.profileVersion === hermesRepositoryProfile &&
+          (completion.hermes?.callId !== leaseId || (completion.status === "analyzed" && !completion.hermes.completionId))) {
+        throw new ProjectError(422, "Invalid Hermes receipt");
+      }
 
       const save = async (status: Run["status"], result: unknown) => {
         const { rows: [finished] } = await client.query<Run>(`
           UPDATE ci_runs SET status = $2, result = $3, completion = $4 WHERE id = $1 RETURNING ${columns}
-        `, [id, status, JSON.stringify(result), JSON.stringify(completion)]);
+        `, [id, status, JSON.stringify(completion.hermes ? { ...result as object, hermes: completion.hermes } : result),
+          JSON.stringify(completion)]);
         return receipt(finished);
       };
       const authority = async () => {

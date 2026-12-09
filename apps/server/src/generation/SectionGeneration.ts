@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { DocumentKey, RevisionId } from "@project-memory/contracts/knowledge";
 import { SectionAnalysisOutput } from "@project-memory/contracts/sections";
 import type {
   GenerationProvenance, GenerationTarget, SectionGenerationRequest, SectionPromptBinding, SectionPrompts,
 } from "@project-memory/contracts/sections";
 import type { Pool } from "pg";
+import { HermesError } from "../../../worker/src/analysis/HermesClient.ts";
 import { McpWriteError } from "../access/McpWriteError.ts";
 import { ProjectAccessPolicy, ProjectError } from "../access/ProjectAccessPolicy.ts";
 import { documentNotFound } from "../documents/DocumentService.ts";
@@ -30,15 +31,16 @@ export type SectionAnalysisInput = {
 };
 export type SectionAnalyzer = {
   profileVersion: string;
-  analyze(input: SectionAnalysisInput): Promise<unknown>;
+  readonly hermes?: true;
+  analyze(input: SectionAnalysisInput, callId: string, recordCompletion: (id: string) => void): Promise<unknown>;
 };
 
-export const sectionAnalysisFixture: SectionAnalyzer = {
+export const sectionAnalysisFixture = {
   profileVersion: "section-fixture/v1",
-  async analyze() {
+  async analyze(_input: SectionAnalysisInput) {
     return { markdown: "Проверочный результат генерации раздела." };
   },
-};
+} satisfies SectionAnalyzer;
 
 type Run = {
   runId: string;
@@ -46,6 +48,8 @@ type Run = {
   status: "running" | "proposed" | "conflict" | "failed";
   proposalRevisionId: RevisionId | null;
   error: string | null;
+  hermesCallId: string | null;
+  hermesCompletionId: string | null;
   provenance: GenerationProvenance;
 };
 type WithProject = <Result>(operation: (access: DocumentProjectAccess) => Promise<Result>) => Promise<Result>;
@@ -54,7 +58,7 @@ const expired = "status = 'running' AND deadline_at <= statement_timestamp()";
 const runColumns = `id AS "runId", document_key AS "documentKey",
   CASE WHEN ${expired} THEN 'failed' ELSE status END AS status,
   proposal_revision_id AS "proposalRevisionId", CASE WHEN ${expired} THEN 'analysis_timeout' ELSE error END AS error,
-  provenance`;
+  hermes_call_id AS "hermesCallId", hermes_completion_id AS "hermesCompletionId", provenance`;
 const bindingColumns = `section_key AS "sectionKey", binding_id AS id,
   json_build_object('promptId', system_prompt_id, 'versionId', system_version_id) AS system,
   CASE WHEN user_prompt_id IS NOT NULL THEN
@@ -86,12 +90,17 @@ export class SectionGeneration {
   readonly #documents: DocumentService;
   readonly #prompts: PromptService;
   readonly #analyzer?: SectionAnalyzer;
+  readonly #background = new Set<Promise<unknown>>();
 
   constructor(pool: Pool, documents: DocumentService, prompts: PromptService, analyzer?: SectionAnalyzer) {
     this.#pool = pool;
     this.#documents = documents;
     this.#prompts = prompts;
     this.#analyzer = analyzer;
+  }
+
+  async drain() {
+    await Promise.allSettled(this.#background);
   }
 
   async settings(access: PromptAccess) {
@@ -233,24 +242,37 @@ export class SectionGeneration {
       baseRevisionId: base.id, system: binding.system, user: binding.user, profileVersion: request.profileVersion,
       sources: sources.map(({ key, revisionId, markdownSha256 }) => ({ key, revisionId, markdownSha256 })),
     };
+    const callId = this.#analyzer.hermes ? randomUUID() : null;
     const { rows: [run] } = await client.query<Run>(`
       INSERT INTO section_generation_runs (project_id, id, section_key, document_key, base_revision_id,
-        requested_by, request, provenance) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        requested_by, request, provenance, hermes_call_id, deadline_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, statement_timestamp() + $10::integer * interval '1 second')
       RETURNING ${runColumns}
     `, [projectId, request.runId, request.sectionKey, request.documentKey, base.id, userId,
-      JSON.stringify(request), JSON.stringify(provenance)]);
+      JSON.stringify(request), JSON.stringify(provenance), callId, callId ? 510 : 120]);
     return { run, analysis: { provenance, targetMarkdown, ...prompts, sources }, base, analyzer: this.#analyzer };
   }
 
-  async run(withProject: WithProject, input: SectionGenerationRequest) {
+  async run(withProject: WithProject, input: SectionGenerationRequest, onError: (error: unknown) => void) {
     const started = await withProject((access) => this.#begin(access, input));
     if (!started.analysis) return { run: started.run, existing: true };
     const { run, analysis, base, analyzer } = started;
+    const job = this.#complete(withProject, input, run, analysis, base, analyzer);
+    if (!analyzer.hermes) return { run: await job, existing: false };
+    const background = job.catch(onError);
+    this.#background.add(background);
+    void background.then(() => this.#background.delete(background));
+    return { run, existing: false };
+  }
 
+  async #complete(withProject: WithProject, input: SectionGenerationRequest, run: Run,
+    analysis: SectionAnalysisInput, base: Awaited<ReturnType<DocumentService["getPublished"]>>, analyzer: SectionAnalyzer) {
+    let completionId: string | undefined;
     try {
-      const output = SectionAnalysisOutput.safeParse(await analyzer.analyze(analysis));
+      const output = SectionAnalysisOutput.safeParse(await analyzer.analyze(analysis, run.hermesCallId ?? run.runId,
+        (id) => completionId = id));
       const patch = output.success && parser.replaceSectionBody(base.markdown, input.headingId, output.data.markdown);
-      if (!patch) return { run: await this.#finishError(input, "failed", "invalid_analysis_output"), existing: false };
+      if (!patch) return this.#finishError(input, "failed", "invalid_analysis_output", completionId);
       const result = await withProject(async (access) => {
         ProjectAccessPolicy.assertCanRunSectionGeneration(access.role);
         await ProjectSections.lockChanges(access);
@@ -269,31 +291,32 @@ export class SectionGeneration {
         }, "proposed");
         if (result.status === "conflict") throw new ProjectError(409, "Document revision changed");
         const { rows: [finished] } = await access.client.query<Run>(`
-          UPDATE section_generation_runs SET status = 'proposed', proposal_revision_id = $3
+          UPDATE section_generation_runs SET status = 'proposed', proposal_revision_id = $3, hermes_completion_id = $4
           WHERE project_id = $1 AND id = $2 AND status = 'running' AND NOT (${expired})
           RETURNING ${runColumns}
-        `, [access.projectId, input.runId, result.revision.id]);
+        `, [access.projectId, input.runId, result.revision.id, completionId ?? null]);
         if (!finished) throw new ProjectError(503, "Analysis deadline elapsed");
         return finished;
       });
-      return { run: result, existing: false };
+      return result;
     } catch (error) {
       const conflict = error instanceof ProjectError && error.statusCode === 409;
       const reason = conflict ? "target_changed" : error instanceof ProjectError && error.statusCode === 503 ? "analysis_timeout" :
-        error instanceof ProjectError ? "access_or_scope_changed" : "analysis_failed";
-      const failed = await this.#finishError(input, conflict ? "conflict" : "failed", reason);
+        error instanceof ProjectError ? "access_or_scope_changed" : error instanceof HermesError ? error.reason : "analysis_failed";
+      const failed = await this.#finishError(input, conflict ? "conflict" : "failed", reason,
+        error instanceof HermesError ? error.completionId ?? completionId : completionId);
       if (error instanceof ProjectError && (error.statusCode === 401 || error.statusCode === 403 || error.statusCode === 404)) throw error;
-      return { run: failed, existing: false };
+      return failed;
     }
   }
 
-  async #finishError({ projectId, runId }: SectionGenerationRequest, status: "failed" | "conflict", error: string) {
+  async #finishError({ projectId, runId }: SectionGenerationRequest, status: "failed" | "conflict", error: string, completionId?: string) {
     const { rows: [run] } = await this.#pool.query<Run>(`
       UPDATE section_generation_runs SET status = CASE WHEN ${expired} THEN 'failed' ELSE $3 END,
-        error = CASE WHEN ${expired} THEN 'analysis_timeout' ELSE $4 END
+        error = CASE WHEN ${expired} THEN 'analysis_timeout' ELSE $4 END, hermes_completion_id = $5
       WHERE project_id = $1 AND id = $2
       RETURNING ${runColumns}
-    `, [projectId, runId, status, error]);
+    `, [projectId, runId, status, error, completionId ?? null]);
     return run;
   }
 

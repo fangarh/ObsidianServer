@@ -1,0 +1,246 @@
+x-policy: &policy
+  pull_policy: never
+  security_opt: [no-new-privileges:true]
+  logging:
+    options: {max-size: 10m, max-file: '2'}
+x-application: &application
+  R5_HERMES_URL: https://hermes:8643/v1/chat/completions
+  R5_HERMES_MODEL: hermes-agent
+  R5_HERMES_TOKEN_FILE: /run/r5/hermes-token
+  NODE_EXTRA_CA_CERTS: /run/r5-ca/ca.pem
+
+services:
+  postgres:
+    <<: *policy
+    image: ${R5_CLOSED_POSTGRES_IMAGE:-postgres:19.0-bookworm@sha256:c26e67eeca6ead4bdb21163afad402daff4c7935843b14e8130ed8fe3f51e8f8}
+    env_file: ${R5_CLOSED_STATE:?Use the profile launcher}/postgres.env
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./database.sh:/docker-entrypoint-initdb.d/10-closed.sh:ro
+    networks: [database, build-db, git-db]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  gitea:
+    <<: *policy
+    image: ${R5_CLOSED_GITEA_IMAGE:-gitea/gitea:1.26.3-rootless@sha256:c31d0a819b0df4f7828149d039b4790c0a1f3080957c46cefbbd09394a091718}
+    env_file: ${R5_CLOSED_STATE}/gitea.env
+    networks: [git, git-db]
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      GITEA__database__DB_TYPE: postgres
+      GITEA__database__HOST: postgres:5432
+      GITEA__database__NAME: gitea
+      GITEA__database__USER: gitea
+      GITEA__security__INSTALL_LOCK: 'true'
+      GITEA__server__ROOT_URL: http://gitea:3000/
+      GITEA__server__DISABLE_SSH: 'true'
+      GITEA__service__DISABLE_REGISTRATION: 'true'
+      GITEA__service__REQUIRE_SIGNIN_VIEW: 'true'
+      GITEA__repository__FORCE_PRIVATE: 'true'
+      GITEA__actions__ENABLED: 'false'
+    volumes:
+      - gitea-data:/var/lib/gitea
+      - gitea-config:/etc/gitea
+    healthcheck:
+      test: [CMD, curl, --silent, --fail, http://127.0.0.1:3000/api/healthz]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  jenkins:
+    <<: *policy
+    image: obsidian-r5-jenkins:${R5_PRODUCT_SHA:?Set the approved product SHA}
+    env_file: ${R5_CLOSED_STATE}/jenkins.env
+    environment:
+      JAVA_OPTS: -Xmx768m -Djenkins.install.runSetupWizard=false
+      R5_DISPOSABLE_EXECUTOR: '1'
+      R5_DISPOSABLE_HTTP: '1'
+      R5_JOB_SCRIPTS: /opt/r5-ci
+      R5_JENKINS_ROOT_URL: http://jenkins:8080/
+      R5_RELEASE_STATE: /var/jenkins_home/releases
+      R5_PRODUCT_MIRROR: /r5/product.git
+      R5_PRODUCT_REF: refs/heads/r5-source
+      R5_ANALYSIS_GIT_URL: http://gitea:3000/r5-owner/bookreader2.git
+      R5_ANALYSIS_REPOSITORY_ID: r5-closed:1
+      R5_ANALYSIS_REF: refs/heads/main
+      R5_ANALYSIS_PROFILE: hermes-repository.v1
+      R5_REGISTER_TOKEN_FILE: /run/r5/register-token
+      R5_PLATFORM_URL: https://gateway:8443
+      NODE_EXTRA_CA_CERTS: /run/r5-ca/ca.pem
+      GIT_ASKPASS: /run/r5/git-askpass
+      R5_OFFLINE_NPM_CACHE: /r5/npm/_cacache
+    networks: [git, build-db, web]
+    volumes:
+      - jenkins:/var/jenkins_home
+      - ${R5_CLOSED_STATE}/jenkins-client:/run/r5:ro
+      - ${R5_CLOSED_STATE}/ca:/run/r5-ca:ro
+      - ${R5_CLOSED_STATE}/product.git:/r5/product.git:ro
+      - ${R5_CLOSED_STATE}/npm:/r5/npm:ro
+    healthcheck:
+      test: [CMD, curl, --silent, --fail, http://127.0.0.1:8080/login]
+      interval: 3s
+      timeout: 3s
+      retries: 45
+
+  server:
+    <<: *policy
+    image: obsidian-r5-server:${R5_PRODUCT_SHA}
+    env_file: ${R5_CLOSED_STATE}/server.env
+    environment:
+      <<: *application
+      HOST: 0.0.0.0
+      PORT: '3000'
+      R1_REPOSITORY_FIXTURE_FILE: /r5/repositories.json
+      R5_ANALYSIS_SOURCES_FILE: /r5/sources.json
+      R41_MCP_TRUSTED_PROXY_ADDRESS: ${R5_CLOSED_GATEWAY_IP:-10.251.241.14}
+    depends_on:
+      postgres: {condition: service_healthy}
+    stop_grace_period: 9m
+    networks:
+      database: {}
+      web-backend: {}
+      work-backend: {}
+      model: {}
+    volumes:
+      - ${R5_CLOSED_STATE}/server-client:/run/r5:ro
+      - ${R5_CLOSED_STATE}/ca:/run/r5-ca:ro
+      - ${R5_CLOSED_STATE}/catalog:/r5:ro
+    healthcheck:
+      test: [CMD, curl, --silent, --fail, http://127.0.0.1:3000/health/ready]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  gateway:
+    <<: *policy
+    image: obsidian-r5-gateway:${R5_PRODUCT_SHA}
+    env_file: ${R5_CLOSED_STATE}/gateway.env
+    environment:
+      R41_LOCAL_MCP: 'true'
+    depends_on:
+      server: {condition: service_healthy}
+    networks:
+      web: {}
+      web-backend:
+        ipv4_address: ${R5_CLOSED_GATEWAY_IP:-10.251.241.14}
+    volumes:
+      - ${R5_CLOSED_STATE}/gateway-tls:/r1-tls:ro
+
+  worker-api:
+    <<: *policy
+    image: ${R5_CLOSED_RELAY_IMAGE:-node:24.18.0-bookworm-slim@sha256:39859378a4e87a6e23bc950c3c4dc9e13d3892e744d1810e77e79f41863d0b80}
+    command: [node, /relay.mjs, worker]
+    read_only: true
+    cap_drop: [ALL]
+    user: node
+    networks: [work, work-backend]
+    volumes:
+      - ./relay.mjs:/relay.mjs:ro
+      - ${R5_CLOSED_STATE}/worker-tls:/tls:ro
+
+  worker:
+    <<: *policy
+    image: obsidian-r5-worker:${R5_PRODUCT_SHA}
+    environment:
+      <<: *application
+      R5_PLATFORM_URL: https://worker-api:8643
+      R5_WORKER_TOKEN_FILE: /run/r5/worker-token
+    depends_on:
+      server: {condition: service_healthy}
+      worker-api: {condition: service_started}
+      hermes-tls: {condition: service_started}
+    stop_grace_period: 9m
+    networks: [work, model]
+    volumes:
+      - ${R5_CLOSED_STATE}/worker-client:/run/r5:ro
+      - ${R5_CLOSED_STATE}/ca:/run/r5-ca:ro
+
+  hermes:
+    <<: *policy
+    image: ${R5_CLOSED_HERMES_IMAGE:-nousresearch/hermes-agent:v1.0.0@sha256:f990faa486dcc365a8ac2e7751059926aab05c20780c3d13c802895a913a0eb7}
+    command: [gateway, run]
+    env_file: ${R5_CLOSED_STATE}/hermes.env
+    environment:
+      API_SERVER_ENABLED: 'true'
+      API_SERVER_HOST: 127.0.0.1
+      API_SERVER_PORT: '8642'
+      API_SERVER_MODEL_NAME: hermes-agent
+    networks: [model, qwen]
+    volumes:
+      - hermes:/opt/data
+    healthcheck:
+      test: [CMD, curl, --silent, --fail, http://127.0.0.1:8642/health]
+      interval: 3s
+      timeout: 3s
+      retries: 50
+
+  hermes-tls:
+    <<: *policy
+    image: ${R5_CLOSED_RELAY_IMAGE:-node:24.18.0-bookworm-slim@sha256:39859378a4e87a6e23bc950c3c4dc9e13d3892e744d1810e77e79f41863d0b80}
+    command: [node, /relay.mjs, hermes]
+    network_mode: service:hermes
+    depends_on:
+      hermes: {condition: service_healthy}
+    read_only: true
+    cap_drop: [ALL]
+    user: node
+    volumes:
+      - ./relay.mjs:/relay.mjs:ro
+      - ${R5_CLOSED_STATE}/hermes-tls:/tls:ro
+
+  model-refusal:
+    <<: *policy
+    profiles: [acceptance]
+    image: ${R5_CLOSED_RELAY_IMAGE:-node:24.18.0-bookworm-slim@sha256:39859378a4e87a6e23bc950c3c4dc9e13d3892e744d1810e77e79f41863d0b80}
+    command: [node, /model-refusal.mjs]
+    networks: [model]
+    read_only: true
+    cap_drop: [ALL]
+    user: node
+    volumes:
+      - ./model-refusal.mjs:/model-refusal.mjs:ro
+
+networks:
+  database:
+    internal: true
+    ipam: {config: [{subnet: "${R5_CLOSED_SUBNET_PREFIX:-10.251.242}.0/28"}]}
+  build-db:
+    internal: true
+    ipam: {config: [{subnet: "${R5_CLOSED_SUBNET_PREFIX:-10.251.242}.16/28"}]}
+  git-db:
+    internal: true
+    ipam: {config: [{subnet: "${R5_CLOSED_SUBNET_PREFIX:-10.251.242}.32/28"}]}
+  git:
+    internal: true
+    ipam: {config: [{subnet: "${R5_CLOSED_SUBNET_PREFIX:-10.251.242}.48/28"}]}
+  web:
+    internal: true
+    ipam: {config: [{subnet: "${R5_CLOSED_SUBNET_PREFIX:-10.251.242}.64/28"}]}
+  web-backend:
+    internal: true
+    ipam:
+      config: [{subnet: "${R5_CLOSED_WEB_SUBNET:-10.251.241.0/28}"}]
+  work:
+    internal: true
+    ipam: {config: [{subnet: "${R5_CLOSED_SUBNET_PREFIX:-10.251.242}.80/28"}]}
+  work-backend:
+    internal: true
+    ipam: {config: [{subnet: "${R5_CLOSED_SUBNET_PREFIX:-10.251.242}.96/28"}]}
+  model:
+    internal: true
+    ipam: {config: [{subnet: "${R5_CLOSED_SUBNET_PREFIX:-10.251.242}.112/28"}]}
+  qwen:
+    external: true
+    name: ${R5_QWEN_NETWORK:-obsidian-r5-qwen}
+
+volumes:
+  postgres:
+  gitea-data:
+  gitea-config:
+  jenkins:
+  hermes:

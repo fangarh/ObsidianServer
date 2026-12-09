@@ -1,0 +1,13 @@
+[Unit]
+Description=Obsidian R5 private Qwen socket for rootless Docker
+
+[Socket]
+ListenStream=%t/obsidian-r5-qwen/api.sock
+Accept=yes
+DirectoryMode=0700
+SocketMode=0600
+RemoveOnStop=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target

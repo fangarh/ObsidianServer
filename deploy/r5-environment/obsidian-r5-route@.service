@@ -1,0 +1,9 @@
+[Unit]
+Description=Obsidian R5 fixed TCP upstream for %i
+Requires=obsidian-r5-route@%i.socket
+After=obsidian-r5-route@%i.socket
+
+[Service]
+EnvironmentFile=%h/.local/state/obsidian-r5-environment/routes/%i.env
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd ${UPSTREAM}
+NoNewPrivileges=yes

@@ -1,0 +1,155 @@
+name: obsidian-r5-environment
+
+x-service: &service
+  pull_policy: never
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  logging:
+    options: {max-size: 10m, max-file: '3'}
+
+x-route: &route
+  <<: *service
+  image: node:24.18.0-bookworm-slim@sha256:39859378a4e87a6e23bc950c3c4dc9e13d3892e744d1810e77e79f41863d0b80
+  # In rootless Docker, container UID 0 is the WSL operator. The Unix socket
+  # is mode 0600. The relay has no capabilities and its mounts are read-only.
+  user: '0:0'
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+
+services:
+  postgres:
+    <<: *service
+    image: postgres:19.0-bookworm@sha256:c26e67eeca6ead4bdb21163afad402daff4c7935843b14e8130ed8fe3f51e8f8
+    env_file: ${R5_STATE:?Run ./r5 bootstrap}/database.env
+    environment:
+      POSTGRES_USER: gitea
+      POSTGRES_DB: gitea
+    networks: [database]
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, gitea, -d, gitea]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  gitea:
+    <<: *service
+    image: gitea/gitea:1.26.3-rootless@sha256:c31d0a819b0df4f7828149d039b4790c0a1f3080957c46cefbbd09394a091718
+    env_file: ${R5_STATE:?Run ./r5 bootstrap}/gitea.env
+    environment:
+      GITEA__database__DB_TYPE: postgres
+      GITEA__database__HOST: postgres:5432
+      GITEA__database__NAME: gitea
+      GITEA__database__USER: gitea
+      GITEA__security__INSTALL_LOCK: 'true'
+      GITEA__server__ROOT_URL: http://127.0.0.1:40504/
+      GITEA__server__DISABLE_SSH: 'true'
+      GITEA__service__DISABLE_REGISTRATION: 'true'
+      GITEA__service__REQUIRE_SIGNIN_VIEW: 'true'
+      GITEA__repository__FORCE_PRIVATE: 'true'
+      GITEA__actions__ENABLED: 'false'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [ci, database]
+    volumes:
+      - gitea-data:/var/lib/gitea
+      - gitea-config:/etc/gitea
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1:3000/api/healthz]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  jenkins:
+    <<: *service
+    image: jenkins/jenkins:2.580.3-alpine-jdk21@sha256:00521712eac554271fbeb21d718b8dca6f194f2b5337f055e288ec5ac54cf90e
+    env_file: ${R5_STATE:?Run ./r5 bootstrap}/jenkins.env
+    environment:
+      JAVA_OPTS: -Xmx768m -Djenkins.install.runSetupWizard=false
+    networks: [ci, platform]
+    volumes:
+      - jenkins:/var/jenkins_home
+      - ./jenkins-init.groovy:/var/jenkins_home/init.groovy.d/r5.groovy:ro
+      - type: bind
+        source: ${R5_STATE}/platform-ca.pem
+        target: /r5/platform-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1:8080/login]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  ui-route:
+    <<: *route
+    command: [node, /relay.mjs, ui]
+    networks: [ci]
+    volumes:
+      - ./relay.mjs:/relay.mjs:ro
+      - type: bind
+        source: ${R5_STATE}/routes/ui
+        target: /route
+        bind: {create_host_path: false}
+
+  platform-route:
+    <<: *route
+    command: [node, /relay.mjs, '40416']
+    networks: [platform]
+    volumes:
+      - ./relay.mjs:/relay.mjs:ro
+      - type: bind
+        source: ${R5_STATE}/routes/platform
+        target: /route
+        read_only: true
+        bind: {create_host_path: false}
+
+  hermes:
+    <<: *service
+    image: nousresearch/hermes-agent:v1.0.0@sha256:f990faa486dcc365a8ac2e7751059926aab05c20780c3d13c802895a913a0eb7
+    profiles: [hermes]
+    command: [gateway, run]
+    env_file: ${R5_STATE:?Run ./r5 bootstrap}/hermes.env
+    environment:
+      API_SERVER_ENABLED: 'true'
+      API_SERVER_HOST: 127.0.0.1
+      API_SERVER_PORT: '8642'
+    networks: [model, qwen]
+    volumes:
+      - hermes:/opt/data
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1:8642/health]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+networks:
+  ci:
+    internal: true
+    ipam:
+      config: [{subnet: "${R5_CI_SUBNET:-10.251.240.0/28}"}]
+  database:
+    internal: true
+    ipam:
+      config: [{subnet: "${R5_DATABASE_SUBNET:-10.251.240.16/28}"}]
+  platform:
+    internal: true
+    ipam:
+      config: [{subnet: "${R5_PLATFORM_SUBNET:-10.251.240.32/28}"}]
+  model:
+    internal: true
+    ipam:
+      config: [{subnet: "${R5_MODEL_SUBNET:-10.251.240.48/28}"}]
+  qwen:
+    external: true
+    name: ${R5_QWEN_NETWORK:-obsidian-r5-qwen}
+
+volumes:
+  postgres:
+  gitea-data:
+  gitea-config:
+  jenkins:
+  hermes:

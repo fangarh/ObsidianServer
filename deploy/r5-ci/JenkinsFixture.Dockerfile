@@ -1,5 +1,7 @@
-FROM node:24.18.0-bookworm AS javascript
-FROM jenkins/jenkins:2.580.3-alpine-jdk21
+ARG NODE_IMAGE=node:24.18.0-bookworm
+ARG JENKINS_IMAGE=jenkins/jenkins:2.580.3-alpine-jdk21
+FROM ${NODE_IMAGE} AS javascript
+FROM ${JENKINS_IMAGE}
 
 USER root
 COPY --from=javascript /usr/local/bin/node /usr/local/bin/node

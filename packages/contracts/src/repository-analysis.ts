@@ -47,9 +47,14 @@ export const AnalysisOutput = z.strictObject({
     .refine((items) => new Set(items.map(({ key }) => key)).size === items.length),
 });
 export type AnalysisOutput = z.infer<typeof AnalysisOutput>;
+const hermesReceipt = z.strictObject({
+  callId: z.uuid(),
+  completionId: z.string().regex(/^chatcmpl-[a-zA-Z0-9_-]{1,80}$/u).optional(),
+}).optional();
 export const AnalysisCompletion = z.discriminatedUnion("status", [
-  z.strictObject({ status: z.literal("analyzed"), output: AnalysisOutput }),
-  z.strictObject({ status: z.literal("failed"), reason: z.enum(["analysis_failed", "invalid_analysis_output"]) }),
+  z.strictObject({ status: z.literal("analyzed"), output: AnalysisOutput, hermes: hermesReceipt }),
+  z.strictObject({ status: z.literal("failed"), hermes: hermesReceipt,
+    reason: z.enum(["analysis_failed", "invalid_analysis_output", "analysis_timeout"]) }),
 ]);
 export type AnalysisCompletion = z.infer<typeof AnalysisCompletion>;
 

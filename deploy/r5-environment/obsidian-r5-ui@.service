@@ -1,0 +1,8 @@
+[Unit]
+Description=Obsidian R5 UI bridge on port %i
+Requires=obsidian-r5-ui@%i.socket
+After=obsidian-r5-ui@%i.socket
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd %h/.local/state/obsidian-r5-environment/routes/ui/%i.sock
+NoNewPrivileges=yes

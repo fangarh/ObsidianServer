@@ -1,0 +1,9 @@
+[Unit]
+Description=Obsidian R5 Qwen transport to Windows loopback
+
+[Service]
+ExecStart=/mnt/c/Python314/python.exe -I -B E:/Project/Obsidian/deploy/r5-qwen/qwen-stdio.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=15min

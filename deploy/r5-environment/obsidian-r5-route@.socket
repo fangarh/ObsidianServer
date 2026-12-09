@@ -1,0 +1,11 @@
+[Unit]
+Description=Obsidian R5 private route to %i
+
+[Socket]
+ListenStream=%h/.local/state/obsidian-r5-environment/routes/%i/upstream.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

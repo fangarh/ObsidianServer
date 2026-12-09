@@ -1,4 +1,5 @@
-FROM node:24.18.0-bookworm
+ARG NODE_IMAGE=node:24.18.0-bookworm
+FROM ${NODE_IMAGE}
 WORKDIR /workspace
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/contracts/src/ packages/contracts/src/
@@ -11,5 +12,6 @@ RUN --mount=type=bind,from=npm-cache,target=/npm-cache \
 COPY apps/server/src/ src/
 COPY apps/server/migrations/ migrations/
 COPY apps/worker/src/symbols/GitSnapshot.ts /workspace/apps/worker/src/symbols/
+COPY apps/worker/src/analysis/HermesClient.ts /workspace/apps/worker/src/analysis/
 USER node
 CMD ["node", "--import", "tsx", "src/main.ts"]

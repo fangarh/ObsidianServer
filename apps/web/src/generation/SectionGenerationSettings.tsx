@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useApiResource } from "../api";
 import { documentListEndpoint, documentTitle } from "../documents/api";
 import type { PublishedDocument } from "../documents/api";
 import { documentHref } from "../documents/navigation";
-import { generationSettings, runGeneration, saveGenerationBinding, targetHeadings } from "./api";
+import { generationSettings, generationStatus, runGeneration, saveGenerationBinding, targetHeadings } from "./api";
 import type { RunInput, Section, Version } from "./api";
 
 type Props = { projectId?: string; revision: number };
@@ -34,6 +34,8 @@ function SectionBindingEditor({ projectId, section, versions, documents, profile
   const [sources, setSources] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [retryInput, setRetryInput] = useState<RunInput>();
+  const statusRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => statusRequest.current?.abort(), []);
   const [feedback, setFeedback] = useState<Feedback>();
   const targets = useApiResource(projectId && section.documentKeys.includes(key) ? targetHeadings(projectId, section.key, key) : null, revision);
   const headings = targets.state === "ready" ? targets.data.headings : [];
@@ -86,26 +88,31 @@ function SectionBindingEditor({ projectId, section, versions, documents, profile
     setPending(true);
     setRetryInput(input);
     setFeedback(undefined);
+    const monitor = new AbortController();
+    statusRequest.current = monitor;
     try {
-      const { run, status } = await runGeneration(input);
+      let { run, status } = await runGeneration(input);
+      if (run?.status === "running") setFeedback({ message: "Генерация выполняется." });
+      while (run?.status === "running" && !monitor.signal.aborted) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        ({ run, status } = await generationStatus(input.projectId, input.runId, monitor.signal));
+      }
+      if (monitor.signal.aborted) return;
       if (run?.status === "proposed" && run.proposalRevisionId) {
         setFeedback({ message: "Предложение готово к просмотру.", href: documentHref(input.projectId, run.documentKey, run.proposalRevisionId) });
-      } else if (run?.status === "running") {
-        setFeedback({ message: "Генерация выполняется." });
-        return;
       } else {
         const message = run?.status === "conflict" ? failure(409) :
           run?.error === "invalid_analysis_output" ? "Ответ анализа вышел за пределы выбранного раздела или не прошёл проверку." :
           run?.error === "analysis_timeout" ? "Время анализа истекло. Запустите новый предпросмотр." :
           run?.status === "failed" ? "Исполнитель не смог подготовить предложение." : failure(status);
         setFeedback({ message, error: true });
-        if (status === 409) refresh();
+        if (status === 409 || run?.status === "conflict") refresh();
       }
       setRetryInput(undefined);
     } catch {
-      setFeedback({ message: "Связь прервалась. Проверьте этот же запуск повторно.", error: true });
+      if (!monitor.signal.aborted) setFeedback({ message: "Связь прервалась. Проверьте этот же запуск повторно.", error: true });
     } finally {
-      setPending(false);
+      if (!monitor.signal.aborted) setPending(false);
     }
   }
 

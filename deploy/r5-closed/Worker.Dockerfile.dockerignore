@@ -1,0 +1,6 @@
+**
+!packages/contracts/package.json
+!packages/contracts/src/**
+!apps/worker/package.json
+!apps/worker/package-lock.json
+!apps/worker/src/**

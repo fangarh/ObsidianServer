@@ -12,6 +12,12 @@ unset R5_ANALYSIS_SOURCES_FILE
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+if [[ -n ${R5_OFFLINE_NPM_CACHE:-} ]]; then
+  export npm_config_cache="$work/npm"
+  mkdir "$npm_config_cache"
+  cp -R "$R5_OFFLINE_NPM_CACHE" "$npm_config_cache/_cacache"
+  chmod -R u+rwX "$npm_config_cache"
+fi
 mirror=$R5_PRODUCT_MIRROR
 if [[ $PRODUCT_SHA == "${R5_BASELINE_SHA:-}" && -n ${R5_BASELINE_MIRROR:-} ]]; then mirror=$R5_BASELINE_MIRROR; fi
 git --git-dir="$mirror" merge-base --is-ancestor "$PRODUCT_SHA" "$R5_PRODUCT_REF"

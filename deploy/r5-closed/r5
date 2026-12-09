@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+profile=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$profile/../.." && pwd)
+export R5_CLOSED_STATE=${R5_CLOSED_STATE:-"$HOME/.local/state/obsidian-r55"}
+project=${R5_CLOSED_PROJECT:-obsidian-r55}
+book_sha=280c19156d61cbf05eb63d806710af953c8b2491
+node_image=node:24.18.0-bookworm@sha256:4ab1b5cdc3a6351cff441a65db3f54ed8b45923ae539555e02aed6d66fb6ef77
+jenkins_image=jenkins/jenkins:2.580.3-alpine-jdk21@sha256:00521712eac554271fbeb21d718b8dca6f194f2b5337f055e288ec5ac54cf90e
+compose=(docker compose --project-name "$project" -f "$profile/compose.yaml")
+s=$R5_CLOSED_STATE
+
+secret() { openssl rand -hex 32; }
+state() {
+  export R5_PRODUCT_SHA
+  R5_PRODUCT_SHA=$(cat "$s/product.sha")
+  [[ $R5_PRODUCT_SHA =~ ^[0-9a-f]{40}$ ]]
+  if [[ -f $s/image-ids.txt ]]; then
+    while read -r image expected; do
+      [[ $(docker image inspect --format '{{.Id}}' "$image") == "$expected" ]]
+    done < "$s/image-ids.txt"
+    compose=(docker compose --env-file "$s/images.env" --project-name "$project" -f "$profile/compose.yaml")
+  fi
+}
+
+prepare() {
+  local product=$1 sha=$2 checkout=$3 cache=$4
+  [[ $sha =~ ^[0-9a-f]{40}$ && ! -e $s && -d $cache ]]
+  [[ $(git -C "$checkout" rev-parse refs/heads/main) == "$book_sha" ]]
+  [[ $(git -C "$product" cat-file -t "$sha") == commit ]]
+  install -d -m 0700 "$s"
+  mkdir "$s"/{catalog,npm,jenkins-client,server-client,worker-client,ca,gateway-tls,hermes-tls,worker-tls}
+  chmod 755 "$s"/{catalog,npm,jenkins-client,server-client,worker-client,ca,gateway-tls,hermes-tls,worker-tls}
+  git init --quiet --bare "$s/product.git"
+  git -C "$s/product.git" fetch --quiet --no-tags "$product" "$sha:refs/heads/r5-source"
+  git -C "$s/product.git" symbolic-ref HEAD refs/heads/r5-source
+  git clone --quiet --bare --no-local --single-branch --branch main "$checkout" "$s/catalog/bookreader2.git"
+  git -C "$s/catalog/bookreader2.git" config --remove-section remote.origin
+  chmod -R a+rX "$s/product.git" "$s/catalog/bookreader2.git"
+  python3 "$profile/offline-cache.py" "$product" "$sha" "$cache" "$s/npm/_cacache"
+  chmod -R a+rX "$s/npm"
+  printf '%s\n' "$sha" > "$s/product.sha"
+  printf '%s\n' "$book_sha" > "$s/book.sha"
+  printf '[]\n' > "$s/catalog/repositories.json"
+  cat > "$s/catalog/sources.json" <<'JSON'
+[{"provider":"gitea","repositoryId":"r5-closed:1","gitDir":"/r5/bookreader2.git","paths":["docs/PRODUCT.md","app/src/main/AndroidManifest.xml","app/src/main/java/dev/bookreader/reader/SourceMap.kt","app/src/test/java/dev/bookreader/reader/SourceMapTest.kt"],"publishKeys":[]}]
+JSON
+  chmod 644 "$s/catalog/"*.json
+
+  local pg app ci gitpw hermes project_id issuer origin
+  pg=$(secret); app=$(secret); ci=$(secret); gitpw=$(secret); hermes=$(secret)
+  project_id=$(cat /proc/sys/kernel/random/uuid)
+  issuer=${R5_CLOSED_OIDC_ISSUER:-https://identity.example.invalid}
+  origin=${R5_CLOSED_ORIGIN:-https://gateway:8443}
+  printf '%s\n' "$project_id" > "$s/project.id"
+  printf 'POSTGRES_PASSWORD=%s\nPLATFORM_DB_PASSWORD=%s\nJENKINS_DB_PASSWORD=%s\nGITEA_DB_PASSWORD=%s\n' \
+    "$pg" "$app" "$ci" "$gitpw" > "$s/postgres.env"
+  printf 'GITEA__database__PASSWD=%s\n' "$gitpw" > "$s/gitea.env"
+  printf 'APP_ORIGIN=%s\n' "$origin" > "$s/gateway.env"
+  printf 'APP_ORIGIN=%s\nDATABASE_URL=postgresql://platform:%s@postgres/platform\nOIDC_ISSUER=%s\nOIDC_CLIENT_ID=%s\nOIDC_CLIENT_SECRET=%s\n' \
+    "$origin" "$app" "$issuer" "${R5_CLOSED_OIDC_CLIENT:-r5-disposable}" \
+    "${R5_CLOSED_OIDC_SECRET:-$(secret)}" > "$s/server.env"
+  secret > "$s/jenkins.pass"
+  printf 'R5_JENKINS_ADMIN_PASSWORD=%s\nR5_PRODUCT_DB_URL=postgresql://product_ci:%s@postgres/product\nR5_ANALYSIS_PROJECT_ID=%s\n' \
+    "$(cat "$s/jenkins.pass")" "$ci" "$project_id" > "$s/jenkins.env"
+  printf 'API_SERVER_KEY=%s\n' "$hermes" > "$s/hermes.env"
+  printf '%s\n' "$hermes" > "$s/server-client/hermes-token"
+  printf '%s\n' "$hermes" > "$s/worker-client/hermes-token"
+  secret > "$s/gitea-owner.pass"
+  secret > "$s/jenkins-client/gitea-reader"
+  cat > "$s/jenkins-client/git-askpass" <<'ASKPASS'
+#!/bin/sh
+case "$1" in
+  Username*) printf '%s\n' r5-reader ;;
+  Password*) cat /run/r5/gitea-reader ;;
+  *) exit 1 ;;
+esac
+ASKPASS
+  chmod 755 "$s/jenkins-client/git-askpass"
+  chmod 444 "$s/"{jenkins-client/gitea-reader,server-client/hermes-token,worker-client/hermes-token}
+
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 365 -sha256 \
+    -subj '/CN=Obsidian R5 Closed CA' -addext 'basicConstraints=critical,CA:TRUE' \
+    -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$s/ca.key" -out "$s/ca/ca.pem"
+  chmod 644 "$s/ca/ca.pem"
+  for service in gateway hermes worker; do
+    local host=$service
+    [[ $service != worker ]] || host=worker-api
+    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -subj "/CN=$host" \
+      -keyout "$s/$service-tls/server.key" -out "$s/$service.csr"
+    printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' \
+      "$host" > "$s/$service.ext"
+    openssl x509 -req -in "$s/$service.csr" -CA "$s/ca/ca.pem" -CAkey "$s/ca.key" -CAcreateserial \
+      -days 365 -sha256 -extfile "$s/$service.ext" -out "$s/$service-tls/server.pem"
+    chmod 444 "$s/$service-tls/"{server.key,server.pem}
+  done
+}
+
+build() (
+  local stage
+  stage=$(mktemp -d)
+  trap 'rm -rf -- "$stage"' EXIT
+  git -C "$s/product.git" archive "$R5_PRODUCT_SHA" | tar -xpf - -C "$stage"
+  local build=(docker build --pull=false --network=none --progress=plain --build-arg "NODE_IMAGE=$node_image")
+  "${build[@]}" --build-context "npm-cache=$s/npm" -f "$stage/tools/r1-docker/Server.Dockerfile" \
+    -t "obsidian-r5-server:$R5_PRODUCT_SHA" "$stage"
+  "${build[@]}" --build-context "npm-cache=$s/npm" -f "$stage/deploy/r5-closed/Worker.Dockerfile" \
+    -t "obsidian-r5-worker:$R5_PRODUCT_SHA" "$stage"
+  "${build[@]}" --build-context "web-npm-cache=$s/npm" --build-context "gateway-source=$stage/tools/r1-docker" \
+    -f "$stage/tools/r1-docker/Web.Dockerfile" -t "obsidian-r5-gateway:$R5_PRODUCT_SHA" "$stage/apps/web"
+  "${build[@]}" --build-arg "JENKINS_IMAGE=$jenkins_image" -f "$stage/deploy/r5-ci/JenkinsFixture.Dockerfile" \
+    -t "obsidian-r5-jenkins:$R5_PRODUCT_SHA" "$stage"
+)
+
+hermes_config() {
+  local url=$1 key_file=$2
+  [[ $(docker network inspect --format '{{.Driver}} {{.Internal}}' "${R5_QWEN_NETWORK:-obsidian-r5-qwen}") == 'bridge true' ]]
+  "${compose[@]}" stop hermes-tls hermes
+  "${compose[@]}" run --rm --no-deps -T --user 0:0 -v "$profile/hermes-config.py:/r5-config.py:ro" \
+    --entrypoint /opt/hermes/.venv/bin/python hermes /r5-config.py "$url" "${R5_QWEN_MODEL:-qwen3.6-35b-a3b}" \
+    "${R5_QWEN_CONTEXT:-65536}" < "$key_file"
+  "${compose[@]}" up -d --force-recreate --no-deps --no-build --pull never --wait hermes hermes-tls
+}
+
+seed_gitea() {
+  "${compose[@]}" exec -T gitea mkdir -m 700 /tmp/r5-seed
+  "${compose[@]}" cp "$s/catalog/bookreader2.git" gitea:/tmp/r5-seed/bookreader2.git
+  "${compose[@]}" cp "$s/product.git" gitea:/tmp/r5-seed/product.git
+  "${compose[@]}" cp "$profile/seed-gitea.sh" gitea:/tmp/r5-seed/seed.sh
+  cat "$s/gitea-owner.pass" "$s/jenkins-client/gitea-reader" |
+    "${compose[@]}" exec -T gitea sh /tmp/r5-seed/seed.sh
+  "${compose[@]}" exec -T --user 0:0 gitea rm -rf /tmp/r5-seed
+}
+
+acceptance() {
+  local action=$1
+  shift
+  if [[ $action == seed ]]; then
+    [[ ! -e $s/server-client/acceptance-state ]]
+    "${compose[@]}" exec -T server node --input-type=module - "$action" "$(cat "$s/project.id")" "$@" \
+      < "$profile/acceptance.mjs" > "$s/acceptance.secret"
+    python3 -c '
+import json, pathlib, sys
+s = pathlib.Path(sys.argv[1])
+state = json.loads((s / "acceptance.secret").read_text())
+for name, data in {"jenkins-client/register-token": state["registerToken"], "worker-client/worker-token": state["workerToken"],
+                   "server-client/acceptance-state": json.dumps(state)}.items():
+    path = s / name
+    path.write_text(data + "\n")
+    path.chmod(0o444)
+' "$s"
+  else
+    "${compose[@]}" exec -T server node --input-type=module - "$action" "$(cat "$s/project.id")" "$@" \
+      < "$profile/acceptance.mjs"
+  fi
+}
+
+case "${1:-}" in
+  prepare) shift; [[ $# == 4 ]]; prepare "$@" ;;
+  build) state; build ;;
+  hermes-config) state; shift; [[ $# == 2 ]]; hermes_config "$@" ;;
+  seed-gitea) state; seed_gitea ;;
+  acceptance) state; shift; acceptance "$@" ;;
+  *) state; exec "${compose[@]}" "$@" ;;
+esac

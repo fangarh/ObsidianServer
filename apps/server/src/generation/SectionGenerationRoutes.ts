@@ -81,7 +81,9 @@ export function registerSectionGenerationRoutes(
       const input = parse(SectionGenerationRequest, request.body);
       if (id !== input.projectId.toLowerCase()) throw projectNotFound();
       const { run, existing } = await generation.run((operation) => documents.withReadSession(id, session(request), operation),
-        { ...input, projectId: id });
+        { ...input, projectId: id }, (error) => request.log.warn({
+          runId: input.runId, failure: error instanceof Error ? error.name : typeof error,
+        }, "Section generation task did not finish normally"));
       const body = receipt(id, run);
       if (existing) return reply.code(200).send(body);
       if (body.proposalHref) reply.header("Location", body.proposalHref);

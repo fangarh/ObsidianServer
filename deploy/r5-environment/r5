@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+profile=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+export R5_STATE="$HOME/.local/state/obsidian-r5-environment"
+compose=(docker compose --project-directory "$profile" -f "$profile/compose.yaml")
+
+case "${1:-}" in
+  bootstrap)
+    if [[ $(docker info --format '{{json .SecurityOptions}}') != *name=rootless* ]]; then
+      printf 'The active Docker daemon must be rootless.\n' >&2
+      exit 1
+    fi
+    umask 077
+    units="$HOME/.config/systemd/user"
+    install -d -m 700 "$R5_STATE" "$R5_STATE/routes/"{platform,ui}
+    mkdir -p "$units"
+    if [[ ! -s $R5_STATE/database.env ]]; then
+      printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$R5_STATE/database.env"
+    fi
+    if [[ ! -s $R5_STATE/gitea.env ]]; then
+      sed 's/^POSTGRES_PASSWORD=/GITEA__database__PASSWD=/' "$R5_STATE/database.env" > "$R5_STATE/gitea.env"
+    fi
+    if [[ ! -s $R5_STATE/gitea-admin.pass ]]; then
+      openssl rand -hex 32 > "$R5_STATE/gitea-admin.pass"
+    fi
+    if [[ ! -s $R5_STATE/jenkins.env ]]; then
+      printf 'R5_JENKINS_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$R5_STATE/jenkins.env"
+    fi
+    if [[ ! -s $R5_STATE/hermes.env ]]; then
+      printf 'API_SERVER_KEY=%s\n' "$(openssl rand -hex 32)" > "$R5_STATE/hermes.env"
+    fi
+    if [[ ! -s $R5_STATE/routes/platform.env ]]; then
+      printf 'UPSTREAM=127.0.0.1:40416\n' > "$R5_STATE/routes/platform.env"
+    fi
+
+    ca_tmp=$(mktemp "$R5_STATE/platform-ca.XXXXXX")
+    trap 'rm -f -- "$ca_tmp"' EXIT
+    docker cp "${R5_PLATFORM_GATEWAY:-obsidian-r41-write-local-gateway-1}:/r1-ca/ca.pem" "$ca_tmp"
+    curl --disable --noproxy '*' --cacert "$ca_tmp" --fail --silent --show-error \
+      --max-time 10 https://127.0.0.1:40416/health/ready >/dev/null
+    # This file contains only the public CA. Jenkins runs under a mapped UID.
+    if ! cmp -s "$ca_tmp" "$R5_STATE/platform-ca.pem"; then
+      install -m 644 "$ca_tmp" "$R5_STATE/platform-ca.pem"
+    fi
+
+    install -m 644 "$profile"/obsidian-r5-{route,ui}@.{socket,service} "$units/"
+    systemctl --user daemon-reload
+    systemctl --user enable --now obsidian-r5-route@platform.socket
+    systemctl --user enable --now obsidian-r5-ui@{40504,40505}.socket
+    ;;
+  gitea-admin)
+    if ! "${compose[@]}" exec -T gitea gitea admin user list | awk '$2 == "r5-admin" { found = 1 } END { exit !found }'; then
+      "${compose[@]}" exec -T gitea sh -ec '
+        IFS= read -r password
+        exec gitea admin user create --username r5-admin --email r5-admin@localhost.invalid \
+          --admin --must-change-password=false --password "$password"
+      ' < "$R5_STATE/gitea-admin.pass"
+    fi
+    ;;
+  hermes-up)
+    if [[ $(docker network inspect --format '{{.Driver}} {{.Internal}}' "${R5_QWEN_NETWORK:-obsidian-r5-qwen}") != 'bridge true' ]]; then
+      printf 'The configured Qwen network must exist and be an internal Docker bridge.\n' >&2
+      exit 1
+    fi
+    exec "${compose[@]}" --profile hermes up -d --no-build --pull never --wait --wait-timeout 120 hermes
+    ;;
+  hermes-config)
+    if [[ $# -lt 4 || $# -gt 5 || ! $2 =~ ^https?:// || ! $4 =~ ^[0-9]+$ ]]; then
+      printf 'Usage: bash r5 hermes-config URL MODEL ACTUAL_CONTEXT [QWEN_KEY_FILE]\n' >&2
+      exit 2
+    fi
+    hermes=("${compose[@]}" --profile hermes exec -T --user hermes hermes)
+    "${hermes[@]}" /opt/hermes/.venv/bin/python -c '
+import os
+import sys
+from pathlib import Path
+from dotenv import dotenv_values, set_key, unset_key
+
+path = Path(os.environ["HERMES_HOME"]) / ".env"
+key = "R5_QWEN_API_KEY"
+if sys.argv[1] == "key":
+    value = sys.stdin.read().strip()
+    if not value or any(char.isspace() for char in value):
+        raise SystemExit("Expected a single, non-empty Qwen bearer key")
+    path.touch(mode=0o600, exist_ok=True)
+    path.chmod(0o600)
+    set_key(path, key, value)
+elif key in dotenv_values(path):
+    unset_key(path, key)
+      ' "${5:+key}" < "${5:-/dev/null}"
+    "${hermes[@]}" hermes config set model.provider custom
+    "${hermes[@]}" hermes config set model.base_url "$2"
+    "${hermes[@]}" hermes config set model.default "$3"
+    "${hermes[@]}" hermes config set model.context_length "$4"
+    "${hermes[@]}" hermes config set model.key_env R5_QWEN_API_KEY
+    "${hermes[@]}" hermes config set platform_toolsets.api_server '[]'
+    "${compose[@]}" --profile hermes restart hermes
+    exec bash "$profile/r5" hermes-up
+    ;;
+  *)
+    exec "${compose[@]}" "$@"
+    ;;
+esac

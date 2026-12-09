@@ -1,4 +1,5 @@
-FROM node:24.18.0-bookworm AS build
+ARG NODE_IMAGE=node:24.18.0-bookworm
+FROM ${NODE_IMAGE} AS build
 WORKDIR /workspace/apps/web
 COPY package.json package-lock.json ./
 RUN --mount=type=bind,from=web-npm-cache,target=/npm-cache \
@@ -11,7 +12,7 @@ RUN npm run build
 FROM scratch AS web-dist
 COPY --from=build /workspace/apps/web/dist/ /
 
-FROM node:24.18.0-bookworm AS gateway
+FROM ${NODE_IMAGE} AS gateway
 WORKDIR /workspace
 COPY --from=gateway-source gateway.mjs tools/r1-docker/
 COPY --from=web-dist / /r1-web/

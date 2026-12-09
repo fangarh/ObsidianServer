@@ -3,7 +3,8 @@ import { AnalysisOutput } from "@project-memory/contracts/repository-analysis";
 import type { AnalysisInput } from "@project-memory/contracts/repository-analysis";
 
 export interface StructuredAnalysisClient {
-  analyze(input: AnalysisInput): Promise<unknown>;
+  readonly hermes?: true;
+  analyze(input: AnalysisInput, callId: string, recordCompletion: (id: string) => void): Promise<unknown>;
 }
 
 export async function readAnalysisFixtures(path: string): Promise<StructuredAnalysisClient> {
