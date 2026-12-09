@@ -1,0 +1,21 @@
+{
+  "name": "@project-memory/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./ids": "./src/ids.ts",
+    "./access": "./src/access.ts",
+    "./architecture": "./src/architecture.ts",
+    "./code-links": "./src/code-links.ts",
+    "./knowledge": "./src/knowledge.ts",
+    "./memory-mcp": "./src/memory-mcp.ts",
+    "./prompts": "./src/prompts.ts",
+    "./runs": "./src/runs.ts",
+    "./sections": "./src/sections.ts",
+    "./vault-import": "./src/vault-import.ts"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

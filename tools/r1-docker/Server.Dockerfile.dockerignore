@@ -1,0 +1,8 @@
+**
+!packages/contracts/package.json
+!packages/contracts/src/**
+!apps/server/package.json
+!apps/server/package-lock.json
+!apps/server/.npmrc
+!apps/server/src/**
+!apps/server/migrations/**

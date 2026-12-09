@@ -1,0 +1,125 @@
+import Fastify from "fastify";
+import { DatabaseError } from "pg";
+import { createIdentity } from "../access/Identity.ts";
+import { createMcpReadAccess } from "../access/McpReadAccess.ts";
+import { ProjectError } from "../access/ProjectAccessPolicy.ts";
+import { registerServiceGrantRoutes } from "../access/ServiceGrantRoutes.ts";
+import { ServiceGrantService } from "../access/ServiceGrantService.ts";
+import { ArchitectureDocumentService } from "../architecture/ArchitectureDocumentService.ts";
+import { loadCodeLinkEvidence } from "../code/CodeLinkEvidence.ts";
+import { CodeLinkResolver } from "../code/CodeLinkResolver.ts";
+import { CommentRepository } from "../comments/CommentRepository.ts";
+import { registerCommentRoutes } from "../comments/CommentRoutes.ts";
+import { CommentService } from "../comments/CommentService.ts";
+import { migrate } from "../db/Migrations.ts";
+import { createPool } from "../db/Pool.ts";
+import { DocumentRepository } from "../documents/DocumentRepository.ts";
+import { registerDocumentRoutes } from "../documents/DocumentRoutes.ts";
+import { DocumentService } from "../documents/DocumentService.ts";
+import { SectionGeneration, sectionAnalysisFixture } from "../generation/SectionGeneration.ts";
+import type { SectionAnalyzer } from "../generation/SectionGeneration.ts";
+import { registerSectionGenerationRoutes } from "../generation/SectionGenerationRoutes.ts";
+import { registerMemoryMcp } from "../mcp/MemoryMcpServer.ts";
+import { ProjectRepository } from "../projects/ProjectRepository.ts";
+import { registerProjectRoutes } from "../projects/ProjectRoutes.ts";
+import { ProjectService } from "../projects/ProjectService.ts";
+import { repositoryFixture } from "../projects/RepositoryMetadata.ts";
+import { RepositoryUrls } from "../projects/RepositoryUrls.ts";
+import { registerPromptRoutes } from "../prompts/PromptRoutes.ts";
+import { PromptService } from "../prompts/PromptService.ts";
+import type { AppConfig } from "./Config.ts";
+
+function diagnosticFields(error: unknown) {
+  if (error instanceof DatabaseError) {
+    return { type: "PostgreSQL", code: error.code, severity: error.severity, routine: error.routine };
+  }
+  if (error instanceof Error) {
+    return { type: error.name, code: (error as NodeJS.ErrnoException).code, message: error.message };
+  }
+  return { type: typeof error };
+}
+
+export const App = {
+  async build(config: AppConfig, logger = false, analyzer?: SectionAnalyzer) {
+    const app = Fastify({ logger, routerOptions: { maxParamLength: 200 } });
+    app.setErrorHandler((error, request, reply) => {
+      if (error instanceof ProjectError) {
+        return reply.code(error.statusCode).send({ error: error.message });
+      }
+      if (error instanceof Error && "statusCode" in error && typeof error.statusCode === "number" &&
+          Number.isInteger(error.statusCode) && error.statusCode >= 400 && error.statusCode < 500) {
+        return reply.code(error.statusCode).send({ error: "Invalid request" });
+      }
+      app.log.error({
+        reqId: request.id, route: request.routeOptions.url, failure: diagnosticFields(error),
+      }, "HTTP request failed");
+      return reply.header("Cache-Control", "no-store").code(500).send({ error: "Internal server error" });
+    });
+
+    const pool = createPool(config.databaseUrl);
+    app.addHook("onClose", async () => pool.end());
+
+    try {
+      const identity = createIdentity(pool, config.identity);
+      await migrate(pool);
+      await identity.register(app);
+
+      const appOrigin = new URL(config.identity.appOrigin).origin;
+      const projectRepository = new ProjectRepository(pool);
+      const repositoryUrls = new RepositoryUrls(appOrigin, config.gitea, (message) => app.log.warn(message));
+      const projects = new ProjectService(projectRepository, repositoryFixture(config.repositoryFixtureFile, repositoryUrls));
+      const documents = new DocumentService(new DocumentRepository(pool));
+      const comments = new CommentService(documents, new CommentRepository());
+      await documents.backfillSearch();
+      const evidence = await loadCodeLinkEvidence(config.sourceEvidenceFile, app.log);
+      registerProjectRoutes(app, projects, identity.resolve, appOrigin);
+      const prompts = new PromptService(pool);
+      registerPromptRoutes(app, prompts, identity.resolve, appOrigin);
+      const generation = new SectionGeneration(pool, documents, prompts,
+        analyzer ?? (config.sectionGenerationFixture ? sectionAnalysisFixture : undefined));
+      registerSectionGenerationRoutes(app, generation, documents, prompts, identity.resolve, appOrigin);
+      registerDocumentRoutes(app, documents, identity.resolve, appOrigin, new ArchitectureDocumentService(documents),
+        new CodeLinkResolver(documents, projectRepository, repositoryUrls, evidence));
+      registerCommentRoutes(app, documents, comments, identity.resolve, appOrigin);
+      const grants = new ServiceGrantService(pool);
+      registerServiceGrantRoutes(app, grants, identity.resolve, appOrigin);
+
+      const trustedProxyAddress = config.mcpTrustedProxyAddress;
+      if (trustedProxyAddress) {
+        const access = createMcpReadAccess({ documents, comments, projects, grants, resolveSession: identity.resolve, origin: appOrigin });
+        app.register(async (routes) => {
+          registerMemoryMcp(routes, access, { appOrigin, trustedProxyAddress });
+        });
+      }
+
+      app.get("/health/ready", async (request, reply) => {
+        reply.header("Cache-Control", "no-store");
+        try {
+          const { rows: [result] } = await pool.query<{ ready: boolean }>(`
+            SELECT to_regclass('app_users') IS NOT NULL AND to_regclass('app_sessions') IS NOT NULL
+                   AND to_regclass('projects') IS NOT NULL AND to_regclass('project_memberships') IS NOT NULL
+                   AND to_regclass('project_membership_events') IS NOT NULL
+                   AND to_regclass('project_sections') IS NOT NULL AND to_regclass('document_section_bindings') IS NOT NULL
+                   AND to_regclass('prompts') IS NOT NULL AND to_regclass('prompt_versions') IS NOT NULL
+                   AND to_regclass('prompt_preparers') IS NOT NULL AND to_regclass('prompt_project_assignments') IS NOT NULL
+                   AND to_regclass('prompt_activation_events') IS NOT NULL
+                   AND to_regclass('section_prompt_bindings') IS NOT NULL AND to_regclass('section_generation_runs') IS NOT NULL
+                   AND to_regclass('documents') IS NOT NULL AND to_regclass('document_revisions') IS NOT NULL
+                   AND to_regclass('document_search') IS NOT NULL AND to_regclass('document_links') IS NOT NULL
+                   AND to_regclass('document_comments') IS NOT NULL AND to_regclass('document_comment_events') IS NOT NULL AS ready
+          `);
+          if (result.ready) return { status: "ready" };
+        } catch (error) {
+          request.log.warn({ failure: diagnosticFields(error) }, "PostgreSQL readiness check failed");
+        }
+        return reply.code(503).send({ status: "unavailable" });
+      });
+
+      await app.ready();
+      return app;
+    } catch (error) {
+      await app.close();
+      throw error;
+    }
+  },
+};

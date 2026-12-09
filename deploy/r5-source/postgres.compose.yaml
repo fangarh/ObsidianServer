@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:19.0-bookworm@sha256:c26e67eeca6ead4bdb21163afad402daff4c7935843b14e8130ed8fe3f51e8f8
+    environment:
+      POSTGRES_DB: r5_source
+      POSTGRES_USER: r5_source
+      POSTGRES_PASSWORD: ${R5_SOURCE_DB_PASSWORD:?Set a disposable test password}
+      POSTGRES_INITDB_ARGS: --locale-provider=builtin --builtin-locale=C.UTF-8
+    ports:
+      - "127.0.0.1::5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "r5_source", "-d", "r5_source"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${R5_SOURCE_DB_SUBNET:-10.92.50.0/28}

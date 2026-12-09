@@ -1,0 +1,16 @@
+{
+  "name": "@project-memory/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@project-memory/contracts": "0.0.0",
+    "remark": "15.0.1",
+    "remark-gfm": "4.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/mdast": "4.0.4"
+  }
+}

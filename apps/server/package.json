@@ -1,0 +1,39 @@
+{
+  "name": "@project-memory/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25",
+    "npm": ">=11 <12"
+  },
+  "packageManager": "npm@11.16.0",
+  "scripts": {
+    "start": "node --import tsx src/main.ts",
+    "migrate": "node src/db/migrate-cli.ts",
+    "bootstrap-admin": "node src/access/bootstrap-admin.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "check": "npm run typecheck",
+    "test:identity": "node --test test/identity.test.ts",
+    "test:projects": "node --import tsx --test test/projects.test.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.5",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@project-memory/contracts": "file:../../packages/contracts",
+    "fastify": "5.12.8",
+    "openid-client": "6.9.1",
+    "pg": "8.23.1",
+    "remark": "15.0.1",
+    "remark-gfm": "4.0.1",
+    "tsx": "4.23.15",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/mdast": "4.0.4",
+    "@types/node": "24.19.4",
+    "@types/pg": "8.23.1",
+    "typescript": "6.0.3"
+  }
+}

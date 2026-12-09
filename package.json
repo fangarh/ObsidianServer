@@ -1,0 +1,23 @@
+{
+  "name": "project-memory",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/cli", "packages/contracts", "tools/r0"],
+  "engines": { "node": ">=24 <25", "npm": ">=11 <12" },
+  "packageManager": "npm@11.16.0",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "memory": "node packages/cli/src/memory/memory-cli.ts",
+    "test:memory": "node --test packages/cli/test/memory.test.ts",
+    "vault:import": "node packages/cli/src/obsidian/import-cli.ts",
+    "r0:serve": "npm run serve -w @project-memory/r0",
+    "r0:check": "npm run check -w @project-memory/r0",
+    "r0:permalink": "npm run permalink -w @project-memory/r0",
+    "r0:codex": "npm run codex -w @project-memory/r0",
+    "r0:postgres": "npm run postgres -w @project-memory/r0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "6.0.3"
+  }
+}
