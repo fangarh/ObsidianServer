@@ -144,11 +144,14 @@ if (action === "seed") {
     const finished = await call("GET", `${runUrl}/${argument}`, 200);
     assert.equal(finished.status, "proposed");
     const { expectedRevisionId } = inputData.input;
-    const publication = await call("POST", `${runUrl}/${argument}/publish`, 201, { expectedRevisionId });
+    const publicationStatus = Number(expected ?? 201);
+    assert.ok([200, 201].includes(publicationStatus));
+    const publication = await call("POST", `${runUrl}/${argument}/publish`, publicationStatus, { expectedRevisionId });
     assert.ok(publication.revisionId);
     assert.notEqual(publication.revisionId, finished.proposalRevisionId);
-    const { token, id } = await call("POST", project + "/service-grants", 201,
+    const { token, grant } = await call("POST", project + "/service-grants", 201,
       { action: "read", label: "R5 acceptance MCP", expiresInSeconds: 120 });
+    assert.ok(grant.id);
     try {
       const request = { jsonrpc: "2.0", id: 1, method: "tools/call",
         params: { name: "document_read", arguments: { projectId, key: "architecture/baseline" } } };
@@ -166,7 +169,7 @@ if (action === "seed") {
       assert.equal(result.structuredContent.generationProvenance[0].runId, argument);
       printable({ projectId, revisionId: result.structuredContent.id, provenance: result.structuredContent.generationProvenance });
     } finally {
-      await call("DELETE", project + "/service-grants/" + id, 204);
+      await call("DELETE", project + "/service-grants/" + grant.id, 204);
     }
   } else {
     throw new Error("Unknown acceptance scenario");
