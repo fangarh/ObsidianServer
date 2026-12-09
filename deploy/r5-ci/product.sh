@@ -3,6 +3,9 @@ set -euo pipefail
 umask 077
 
 : "${R5_PRODUCT_MIRROR:?}" "${R5_PRODUCT_REF:?}" "${PRODUCT_SHA:?}" "${R5_PRODUCT_DB_URL:?}" "${R5_RELEASE_STATE:?}"
+out="${WORKSPACE:?}/out"
+mkdir -p "$out"
+rm -f -- "$out"/product-*.tar.gz "$out"/product-*.sha256 "$out"/product-*.json "$out"/*-readiness.log
 [[ $PRODUCT_SHA =~ ^[0-9a-f]{40}$ ]]
 [[ $R5_PRODUCT_MIRROR = /* && $R5_RELEASE_STATE = /* ]]
 unset R5_ANALYSIS_SOURCES_FILE
@@ -15,9 +18,6 @@ git --git-dir="$mirror" merge-base --is-ancestor "$PRODUCT_SHA" "$R5_PRODUCT_REF
 git --git-dir="$mirror" archive "$PRODUCT_SHA" > "$work/source.tar"
 mkdir "$work/source"
 tar -xf "$work/source.tar" -C "$work/source"
-out="${WORKSPACE:?}/out"
-mkdir -p "$out"
-rm -f -- "$out"/product-*.tar.gz "$out"/product-*.sha256 "$out"/product-*.json "$out"/*-readiness.log
 cd "$work/source"
 if [[ ! -e tools/r1-docker/repositories.json ]]; then printf '[]\n' > tools/r1-docker/repositories.json; fi
 for package in . tools/r0-identity apps/server apps/worker apps/web; do

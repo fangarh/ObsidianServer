@@ -5,6 +5,8 @@ umask 077
 : "${R5_ANALYSIS_GIT_URL:?}" "${R5_ANALYSIS_REPOSITORY_ID:?}" "${R5_ANALYSIS_REF:?}" "${R5_ANALYSIS_PROFILE:?}"
 : "${R5_ANALYSIS_PROJECT_ID:?}" "${R5_REGISTER_TOKEN_FILE:?}" "${R5_PLATFORM_URL:?}"
 : "${JOB_NAME:?}" "${BUILD_NUMBER:?}" "${BUILD_URL:?}" "${ANALYSIS_SHA:?}" "${ANALYSIS_MODE:?}"
+mkdir -p "${WORKSPACE:?}/out"
+rm -f -- "$WORKSPACE/out/registration.json"
 [[ $ANALYSIS_SHA =~ ^[0-9a-f]{40}$ ]]
 [[ $ANALYSIS_MODE == bootstrap || $ANALYSIS_MODE == refresh ]]
 git check-ref-format "$R5_ANALYSIS_REF"
@@ -21,8 +23,6 @@ git --git-dir="$work/snapshot.git" -c http.followRedirects=false fetch --quiet -
   "$R5_ANALYSIS_GIT_URL" "$R5_ANALYSIS_REF"
 [[ $(git --git-dir="$work/snapshot.git" rev-parse --verify 'FETCH_HEAD^{commit}') == "$ANALYSIS_SHA" ]]
 git --git-dir="$work/snapshot.git" cat-file -e "$ANALYSIS_SHA^{tree}"
-mkdir -p "${WORKSPACE:?}/out"
-rm -f -- "$WORKSPACE/out/registration.json"
 node --input-type=module <<'JS'
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
