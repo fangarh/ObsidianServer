@@ -9,6 +9,7 @@ RUN --mount=type=bind,from=npm-cache,target=/npm-cache \
     --mount=type=tmpfs,target=/root/.npm \
     cp -a /npm-cache/. /root/.npm/ \
     && npm ci --offline --omit=dev --ignore-scripts --no-audit --no-fund
+RUN ln -s /workspace/apps/worker/node_modules /workspace/node_modules
 COPY apps/worker/src/ src/
 USER node
-CMD ["node", "--preserve-symlinks", "src/worker/ci-worker.ts"]
+CMD ["node", "src/worker/ci-worker.ts"]
