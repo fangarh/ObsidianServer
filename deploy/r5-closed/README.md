@@ -49,10 +49,29 @@ bash deploy/r5-closed/run-acceptance.sh /path/to/private/evidence "$BASELINE_PRO
 
 ```bash
 bash deploy/r5-closed/offline-package.sh export /path/to/new/private/offline-package
-# В чистом локальном профиле с отдельным каталогом состояния
+# На принимающей машине выполните git clone --branch r5-source из product.bundle, затем перейдите в checkout.
 bash deploy/r5-closed/offline-package.sh import /path/to/private/offline-package
 ```
 
 Пакет хранит Git bundle обоих репозиториев, кэш npm, контейнерные образы и проверяемые контрольные суммы. Сравните `SHA256SUMS` с доверенной копией перед импортом. Для выпуска Jenkins хранит отдельный артефакт и SHA-256. Веса Qwen остаются на сервере модели и обслуживаются по его инструкции. Импорт сверяет контрольные суммы и ID образов и создаёт новые локальные секреты. Приёмка R8.3 предусматривает независимый повтор в чистой среде.
 
-Используйте `r5 ps`, `r5 logs server worker hermes`, журналы Jenkins и квитанции запуска. Не включайте HTTP-трассировку с заголовками. Для снимка состояния остановите worker, Jenkins, Gitea, gateway, server и Hermes, сделайте `pg_dump` трёх баз, сохраните каталоги состояния и именованные тома Gitea, Jenkins и Hermes. Снимки содержат секреты и закрытые результаты, храните их с доступом операторов. Восстановите согласованный набор с теми же ID образов и исходными SHA, примените миграции, повторите проверки готовности, CA и маршрута Qwen. Остановите проект командой `r5 --profile acceptance down`. Она сохраняет тома. Выделенная сеть Qwen и существующие стенды управляются отдельно.
+Используйте `r5 ps`, `r5 logs server worker hermes`, журналы Jenkins и квитанции запуска. Не включайте HTTP-трассировку с заголовками. Для согласованного снимка состояния с работающей PostgreSQL выполните следующее из доверенного операторского сеанса.
+
+```bash
+umask 077
+backup=/path/to/private/backup
+mkdir "$backup"
+"${r5[@]}" stop worker jenkins gateway server gitea hermes-tls hermes
+for db in platform product gitea; do
+  "${r5[@]}" exec -T postgres pg_dump -U postgres --format=custom "$db" > "$backup/$db.pg"
+done
+tar -cpf "$backup/operator-state.tar" -C "$R5_CLOSED_STATE" .
+for volume in gitea-data gitea-config jenkins hermes; do
+  docker run --rm --pull never --network none --entrypoint tar \
+    -v "${R5_CLOSED_PROJECT}_$volume:/volume:ro" node:24.18.0-bookworm-slim \
+    -C /volume -cpf - . > "$backup/$volume.tar"
+done
+(cd "$backup" && sha256sum ./*.tar ./*.pg > SHA256SUMS)
+```
+
+Для восстановления используйте новый каталог состояния и отдельный проект Compose. Сверьте контрольные суммы, распакуйте `operator-state.tar` в пустой каталог с правами `0700` и импортируйте те же ID образов. Создайте новые именованные тома Gitea, Jenkins и Hermes и распакуйте соответствующие архивы с `tar -xpf -` изнутри временного контейнера. Запустите только `postgres`, дайте её init-скрипту создать роли из восстановленных файлов и выполните `r5 exec -T postgres pg_restore -U postgres --exit-on-error -d "$db" < "$backup/$db.pg"` для каждой из трёх пустых баз. Запустите остальные сервисы и повторите проверки готовности, CA и маршрута Qwen. Снимки содержат секреты и закрытые результаты. Остановите проект командой `r5 --profile acceptance down`, которая сохраняет тома.

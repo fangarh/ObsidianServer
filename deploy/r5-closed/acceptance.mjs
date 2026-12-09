@@ -144,7 +144,9 @@ if (action === "seed") {
     const finished = await call("GET", `${runUrl}/${argument}`, 200);
     assert.equal(finished.status, "proposed");
     const { expectedRevisionId } = inputData.input;
-    await call("POST", `${runUrl}/${argument}/publish`, 201, { expectedRevisionId });
+    const publication = await call("POST", `${runUrl}/${argument}/publish`, 201, { expectedRevisionId });
+    assert.ok(publication.revisionId);
+    assert.notEqual(publication.revisionId, finished.proposalRevisionId);
     const { token, id } = await call("POST", project + "/service-grants", 201,
       { action: "read", label: "R5 acceptance MCP", expiresInSeconds: 120 });
     try {
@@ -159,7 +161,7 @@ if (action === "seed") {
       const text = await response.text();
       const data = text.split("\n").find((line) => line.startsWith("data: "));
       const { result } = JSON.parse(data?.slice(6) ?? text);
-      assert.equal(result.structuredContent.id, finished.proposalRevisionId);
+      assert.equal(result.structuredContent.id, publication.revisionId);
       assert.equal(result.structuredContent.projectId, projectId);
       assert.equal(result.structuredContent.generationProvenance[0].runId, argument);
       printable({ projectId, revisionId: result.structuredContent.id, provenance: result.structuredContent.generationProvenance });
