@@ -11,4 +11,4 @@ RUN --mount=type=bind,from=npm-cache,target=/npm-cache \
     && npm ci --offline --omit=dev --ignore-scripts --no-audit --no-fund
 COPY apps/worker/src/ src/
 USER node
-CMD ["node", "src/worker/ci-worker.ts"]
+CMD ["node", "--preserve-symlinks", "src/worker/ci-worker.ts"]

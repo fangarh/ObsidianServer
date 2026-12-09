@@ -138,7 +138,7 @@ acceptance() {
   local action=$1
   shift
   if [[ $action == seed ]]; then
-    [[ ! -e $s/server-client/acceptance-state ]]
+    if [[ -s $s/server-client/acceptance-state ]]; then return; fi
     "${compose[@]}" exec -T server node --input-type=module - "$action" "$(cat "$s/project.id")" "$@" \
       < "$profile/acceptance.mjs" > "$s/acceptance.secret"
     python3 -c '
