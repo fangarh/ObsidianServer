@@ -448,3 +448,15 @@ svg { flex: 0 0 auto; vertical-align: middle; }
   .status-dot { width: 8px; height: 8px; }
   .monogram { width: 33px; height: 33px; font-size: 17px; }
 }
+
+.skill-page > * + * { margin-top: 20px; }
+.skill-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; }
+.skill-card { min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.skill-card > * + * { margin-top: 12px; }
+.skill-card h2 span { color: var(--muted); font-size: .75em; white-space: nowrap; }
+.skill-card dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; }
+.skill-card dt { color: var(--muted); }
+.skill-card dd { margin: 0; overflow-wrap: anywhere; }
+.skill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.skill-card input { padding: 5px 8px; max-width: 100%; color: var(--text); background: var(--bg); border: 1px solid var(--line); }
+.skill-card input[readonly] { width: 36em; }

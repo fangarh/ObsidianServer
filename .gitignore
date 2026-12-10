@@ -1,6 +1,8 @@
 /vault/
 /.agent-memory/
 /.r5-local/
+/.r6-local/
+/.r8-local/
 /TaskInfo/
 node_modules/
 dist/

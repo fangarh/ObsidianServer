@@ -63,12 +63,12 @@ export class DocumentRepository {
     return lockProjectMemberRole(client, projectId, userId);
   }
 
-  async listCurrent(client: PoolClient, projectId: ProjectId): Promise<CurrentDocument[]> {
+  async listCurrent(client: PoolClient, projectId: ProjectId, limit?: number): Promise<CurrentDocument[]> {
     const { rows } = await client.query<CurrentDocument>(`
       SELECT key, published_kind AS kind, published_revision_id AS "currentRevisionId"
       FROM documents WHERE project_id = $1 AND published_revision_id IS NOT NULL AND archived_at IS NULL
-      ORDER BY key
-    `, [projectId]);
+      ORDER BY key LIMIT $2
+    `, [projectId, limit ?? null]);
     return rows;
   }
 

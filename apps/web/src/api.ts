@@ -62,19 +62,21 @@ export function projectEndpoint(id: string): Endpoint<Project> {
 export const requestOptions = { cache: "no-store", credentials: "same-origin", mode: "same-origin" } as const;
 const loading = { state: "loading" } as const;
 
-export function useApiResource<T>(endpoint: Endpoint<T> | null, revision: number, delay = 0): Resource<T> {
+type ApiResource<T> = Resource<T> & { checkedRevision?: number };
+
+export function useApiResource<T>(endpoint: Endpoint<T> | null, revision: number, delay = 0, fetchEnabled = true): ApiResource<T> {
   const url = endpoint?.url;
   const decode = endpoint?.decode;
-  const [result, setResult] = useState<{ url: string; revision: number; resource: Resource<T> }>();
+  const [result, setResult] = useState<{ url: string; resource: ApiResource<T> }>();
 
   useEffect(() => {
-    if (!url || !decode) return;
+    if (!url || !decode || !fetchEnabled) return;
     const requestUrl = url;
     const decodeResponse = decode;
     const controller = new AbortController();
 
     function publish(resource: Resource<T>) {
-      if (!controller.signal.aborted) setResult({ url: requestUrl, revision, resource });
+      if (!controller.signal.aborted) setResult({ url: requestUrl, resource: { ...resource, checkedRevision: revision } });
     }
 
     async function load() {
@@ -101,10 +103,10 @@ export function useApiResource<T>(endpoint: Endpoint<T> | null, revision: number
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [url, decode, revision, delay]);
+  }, [url, decode, revision, delay, fetchEnabled]);
 
   if (!result || result.url !== url) return loading;
-  if (result.resource.state === "error" && result.revision !== revision && result.resource.status !== 401) return loading;
+  if (result.resource.state === "error" && result.resource.checkedRevision !== revision && result.resource.status !== 401) return loading;
   return result.resource;
 }
 

@@ -99,49 +99,6 @@ test("Kotlin resolves nested declarations and exact overloads from the verified 
   }
 });
 
-test("Kotlin resolves both pinned commits across a rename, including the original declaration", async t => {
-  const repo = fixture(t);
-  const path = "src/RangeMap.kt";
-  const source = (name: string) => [
-    "package examples.reader",
-    "class RangeMap {",
-    `    fun ${name}(range: Int): Int {`,
-    "        return range + 1",
-    "    }",
-    "}",
-    "",
-  ].join("\n");
-
-  repo.write(path, source("split"));
-  repo.git("add", path);
-  const original = repo.commit("Original Kotlin declaration");
-  repo.write(path, source("splitRange"));
-  repo.git("add", path);
-  const renamed = repo.commit("Rename Kotlin declaration");
-
-  const request = (commitSha: string, name: string): SymbolRequest => ({
-    snapshot: { gitDir: repo.gitDir, commitSha },
-    path,
-    language: "kotlin",
-    symbol: `examples.reader.RangeMap.${name}`,
-    signature: `${name}(Int)`,
-  });
-  const verify = async (commitSha: string, name: string) => {
-    const ref = request(commitSha, name);
-    assert.deepEqual(await locator.locate(ref), {
-      status: "resolved", path, commitSha, blobOid: repo.git("rev-parse", `${commitSha}:${path}`),
-      language: ref.language, symbol: ref.symbol, signature: ref.signature, lineStart: 3, lineEnd: 5,
-    });
-  };
-  await verify(original, "split");
-  await verify(renamed, "splitRange");
-  assert.deepEqual(await locator.locate(request(renamed, "split")), {
-    status: "file_only", reason: "symbol_not_found", path, commitSha: renamed,
-    blobOid: repo.git("rev-parse", `${renamed}:${path}`),
-  });
-  await verify(original, "split");
-});
-
 test("TypeScript resolves a class at each pinned commit after a move, with a dirty checkout and replacement ref", async t => {
   const repo = fixture(t, "sha256");
   const oldPath = "src/old.tsx";

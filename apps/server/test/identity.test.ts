@@ -194,6 +194,8 @@ test("R1 identity through a TLS OIDC issuer and PostgreSQL", {
     `${projectPath}?access=project&doc=overview`, `${projectPath}?access=project#details`,
     "/?prompts=project", "/?prompts=platform&access=platform", `${projectPath}?prompts=platform`,
     `${projectPath}?prompts=project&doc=overview`, `${projectPath}?prompts=project#details`,
+    "/?skills=project", `${projectPath}?skills=platform`,
+    `${projectPath}?skills=project&doc=overview`, `${projectPath}?skills=project#details`,
   ];
   const invalidQueries = invalidPaths.map((returnTo) => new URLSearchParams({ returnTo }).toString());
   invalidQueries.push("returnTo=/&returnTo=/");
@@ -276,6 +278,7 @@ test("R1 identity through a TLS OIDC issuer and PostgreSQL", {
   for (const [subject, returnTo] of [
     [admin.subject, "/?access=platform"], ["r1-member", `${projectPath}?access=project`],
     [admin.subject, "/?prompts=platform"], ["r1-member", `${projectPath}?prompts=project`],
+    ["r1-member", `${projectPath}?skills=project`],
   ]) {
     const login = await begin(subject, { returnTo });
     const response = await finish(login);

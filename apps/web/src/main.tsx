@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { PlatformAccessSettings, ProjectAccessSettings } from "./access/AccessSettingsPage";
@@ -9,12 +9,14 @@ import { projectSearchEndpoint } from "./documents/api";
 import { documentHref, projectSearchHref, useDocumentLocation } from "./documents/navigation";
 import { useProjectDocuments } from "./documents/useProjectDocuments";
 import { Icon } from "./Icon";
-import { catalogHref, platformAccessHref, platformPromptsHref, projectAccessHref, projectHref, projectPromptsHref, readCatalogQuery, readProjectId, updateCatalogUrl } from "./navigation";
+import { catalogHref, platformAccessHref, platformPromptsHref, projectAccessHref, projectHref, projectPromptsHref, projectSkillsHref, readCatalogQuery, readProjectId, updateCatalogUrl } from "./navigation";
 import { ProjectCatalogPage } from "./projects/ProjectCatalogPage";
 import { ProjectPage } from "./projects/ProjectPage";
 import { promptPath, promptPermissions } from "./prompts/api";
 import { PromptSettingsPage } from "./prompts/PromptSettingsPage";
 import "./styles.css";
+
+const SkillCatalogPage = lazy(async () => ({ default: (await import("./skills/SkillCatalogPage")).SkillCatalogPage }));
 
 const onCatalog = location.pathname === "/";
 const routeProject = readProjectId(location.pathname);
@@ -23,6 +25,7 @@ const platformAccess = address === platformAccessHref;
 const projectAccess = routeProject !== null && location.search === "?access=project";
 const platformPrompts = address === platformPromptsHref;
 const projectPrompts = routeProject !== null && location.search === "?prompts=project";
+const projectSkills = routeProject !== null && location.search === "?skills=project";
 
 function PageState({ title, children, pending = false }: { title: string; children: ReactNode; pending?: boolean }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -50,9 +53,11 @@ function App() {
   const { selection, fragment, query: documentQuery, navigate, search } = useDocumentLocation(routeProject);
   const projectId = session.state === "ready" && project.state === "ready" ? project.data.id : null;
   const permissions = useApiResource(projectId && !projectAccess ? permissionsEndpoint(projectId) : null, revision);
-  const promptScope = onCatalog ? promptPath() : routeProject ? promptPath(routeProject) : null;
-  const promptAccess = useApiResource(promptScope ? promptPermissions(promptScope) : null, revision);
-  const accessibleProjectId = projectAccess || projectPrompts ? null : projectId;
+  const promptScope = onCatalog ? promptPath() : projectId ? promptPath(projectId) : null;
+  // Keep the open editor mounted while rechecking access after focus or history restoration.
+  const canFetchPromptAccess = onCatalog || (session.checkedRevision === revision && project.checkedRevision === revision);
+  const promptAccess = useApiResource(promptScope ? promptPermissions(promptScope) : null, revision, 0, canFetchPromptAccess);
+  const accessibleProjectId = projectAccess || projectPrompts || projectSkills ? null : projectId;
   const documents = useProjectDocuments(accessibleProjectId, documentQuery ? null : selection, revision);
   const commentAddress = accessibleProjectId && documents.content && documents.publication === "published"
     ? { projectId: accessibleProjectId, key: documents.content.key }
@@ -94,7 +99,7 @@ function App() {
 
   useEffect(() => {
     const title = platformPrompts ? "Промпты платформы" : projectPrompts ? "Промпты проекта" :
-      platformAccess || projectAccess ? "Права доступа" : projectName ?? "Проекты";
+      projectSkills ? "Скиллы проекта" : platformAccess || projectAccess ? "Права доступа" : projectName ?? "Проекты";
     document.title = `${title} — Память проектов`;
   }, [projectName]);
 
@@ -129,7 +134,7 @@ function App() {
     page = <PageState title="Страница не найдена">{backToCatalog}</PageState>;
   } else if (signedOut) {
     let returnTo = catalogHref;
-    if (platformAccess || projectAccess || platformPrompts || projectPrompts) returnTo = address;
+    if (platformAccess || projectAccess || platformPrompts || projectPrompts || projectSkills) returnTo = address;
     else if (routeProject) {
       if (documentQuery && !documentQuery.includes("\0")) returnTo = projectSearchHref(routeProject, documentQuery);
       else if (selection?.key) returnTo = documentHref(routeProject, selection.key, selection.revisionId, fragment);
@@ -159,6 +164,10 @@ function App() {
     page = <ProjectAccessSettings id={project.data.id} name={project.data.name} revision={revision} onRefresh={retry} />;
   } else if (projectPrompts) {
     page = <PromptSettingsPage project={project.data} permissions={promptAccess} revision={revision} onRefresh={retry} />;
+  } else if (projectSkills) {
+    page = <Suspense fallback={<PageState title="Скиллы проекта" pending><p role="status">Загружаем каталог…</p></PageState>}>
+      <SkillCatalogPage id={project.data.id} name={project.data.name} revision={revision} onRefresh={retry} />
+    </Suspense>;
   } else {
     page = <ProjectPage project={project.data} documents={documents} fragment={fragment}
       comments={comments} userId={session.data.userId} onCommentsChanged={() => setCommentRevision((value) => value + 1)}
@@ -181,6 +190,7 @@ function App() {
             {projectId && permissions.state === "ready" && permissions.data.canManageMembers ? (
               <a className="open-catalog" href={projectAccessHref(projectId)}>Права доступа</a>
             ) : null}
+            {projectId && !projectSkills ? <a className="open-catalog" href={projectSkillsHref(projectId)}>Скиллы</a> : null}
             {!(platformPrompts || projectPrompts) && promptAccess.state === "ready" && promptAccess.data.canPrepare && (onCatalog || projectId) ? (
               <a className="open-catalog" href={projectId ? projectPromptsHref(projectId) : platformPromptsHref}>
                 {projectId ? "Промпты проекта" : "Промпты платформы"}

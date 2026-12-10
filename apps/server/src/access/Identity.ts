@@ -47,6 +47,7 @@ function uiReturnPath(value: unknown): string | null {
   const query = new URLSearchParams(address.slice(queryStart));
   if (hashStart === -1 && query.size === 1 && query.get("access") === "project") return `${path}?access=project`;
   if (hashStart === -1 && query.size === 1 && query.get("prompts") === "project") return `${path}?prompts=project`;
+  if (hashStart === -1 && query.size === 1 && query.get("skills") === "project") return `${path}?skills=project`;
   const search = query.get("q");
   if (search !== null) {
     const q = search.trim();

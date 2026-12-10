@@ -1,0 +1,13 @@
+[
+  {
+    "provider": "github",
+    "locator": "synthetic/private-archive",
+    "repositoryId": "1003",
+    "name": "Private Archive",
+    "url": "https://repositories.example.invalid/synthetic/private-archive",
+    "defaultBranch": "main",
+    "projectName": "Private Archive",
+    "description": "Закрытый тестовый проект.",
+    "status": "active"
+  }
+]

@@ -5,7 +5,7 @@ description: Work with a local Obsidian vault and shared project documentation o
 
 # Obsidian Project Memory
 
-Start with the user's chosen vault and project. Read the vault's start note when it exists. Choose the `local` or `connected` mode from the user's setup and select a scope for each operation.
+Start with the user's chosen vault and project. When this skill is installed by the project catalog, use the vault, project and platform checkout in its installation section. Use that checkout to run the CLI examples and to open the linked project documentation. For connected commands set `PROJECT_MEMORY_PROJECT_ID` to the bound project ID. Read the vault's start note when it exists. Choose the `local` or `connected` mode from the user's setup and select a scope for each operation.
 
 - `local` reads and writes vault-relative Markdown paths for both `working` and `shared`.
 - `connected` still uses vault-relative paths for `working`. Put task notes, observations, drafts, and other working memory there.

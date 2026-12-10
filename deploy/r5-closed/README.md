@@ -6,6 +6,8 @@
 
 Нужны Bash, Python 3, Git, OpenSSL, Docker BuildKit, rootless Compose, свободное место под несколько гигабайт образов и локальные копии зависимостей из lock-файлов для Linux amd64 с glibc. Помимо обычных npm-пакетов кэш должен содержать нативные tarball Rollup 4.70.1 и esbuild 0.28.2 для Linux x64. Формируйте кэш на подготовительной машине с теми же lock-файлами. Образы загружаются заранее. Сборка использует `--network=none --pull=false`, команды Compose используют `--pull never --no-build`.
 
+Клонируйте исходники в закрытый каталог оператора с `umask 022` для самой команды `git clone`. PostgreSQL, Gitea и Node читают смонтированные сценарии из checkout под собственными UID. Например, у `deploy/r5-closed/database.sh` должен быть режим `0644`. Каталог состояния, ключи и резервные копии создавайте с `umask 077`. Если первоначальная инициализация PostgreSQL остановилась с `Permission denied`, исправьте режимы checkout и повторите запуск с новым именем проекта Compose и новым каталогом состояния. Новый том нужен для штатного повторного запуска сценария инициализации PostgreSQL.
+
 Копия BookReader2 для приёмки имеет SHA `280c19156d61cbf05eb63d806710af953c8b2491` на `main`. Подготовьте её из разрешённой копии по процедуре диагностики BookReader2. Профиль передаёт модели ограниченные фрагменты четырёх разрешённых исходных файлов. Git-данные двух репозиториев и учётные данные различаются. Файловое зеркало продукта доступно Jenkins только для чтения. Фикстура создаёт приватные репозитории в своём Gitea и сверяет оба SHA. [Процедура подготовки снимка](../../docs/BOOKREADER2-CI-PROBE.md)
 
 ```bash
@@ -41,17 +43,24 @@ CA генерируется для данного экземпляра. Подк
 
 ## Приёмка
 
+Проверьте, что `BASELINE_PRODUCT_SHA` доступен в локальном зеркале и отличается от выпускаемого SHA. Для архивного выпуска R5.5 проверены кандидат `3bd14f4a386fdc07a982a0455d979ad19382d78e` и база возврата `f8255a850c6b4555f577644812033da65609868e`. Параметры базового SHA из другой поставки сверяйте по её квитанции выпуска.
+
 ```bash
 bash deploy/r5-closed/run-acceptance.sh /path/to/private/evidence "$BASELINE_PRODUCT_SHA"
 ```
 
 Проверка собирает базовый и текущий SHA в Jenkins, сверяет артефакт, готовность и возврат. Отдельная задача проверяет checkout BookReader2 и регистрирует запуск. Сценарий ждёт предложения с проверяемыми ссылками, сверяет точный повтор и повторяет анализ после добавления синтетического факта в копию репозитория. Предпросмотр сверяет происхождение и неизменность текущей редакции. Для отдельной проверки модели применяется локальный тестовый endpoint, который отклоняет генерацию. Второй сценарий использует недоступный адрес в изолированном контуре и не меняет общие настройки Qwen. Оба отказа сохраняют текущую редакцию. Завершает тест явная публикация успешного раздела сопровождающим и чтение по исходному `ProjectId` через MCP.
 
+Проверка недоступного маршрута ждёт штатные повторы Hermes. Признаки завершившегося отказа — `failed`, код `analysis_failed`, пустые `proposalRevisionId` и `proposalHref` и совпадение текущей редакции с исходной. Если Hermes передал ID ошибочного ответа, он сохраняется для диагностики.
+
 ## Перенос, диагностика и остановка
 
 ```bash
 bash deploy/r5-closed/offline-package.sh export /path/to/new/private/offline-package
-# На принимающей машине выполните git clone --branch r5-source из product.bundle, затем перейдите в checkout.
+# На принимающей машине сначала сверьте контрольные суммы с доверенной копией.
+(cd /path/to/private/offline-package && sha256sum -c SHA256SUMS)
+(umask 022; git clone --branch r5-source /path/to/private/offline-package/product.bundle /path/to/operator/checkout)
+cd /path/to/operator/checkout
 bash deploy/r5-closed/offline-package.sh import /path/to/private/offline-package
 ```
 
@@ -76,4 +85,20 @@ done
 (cd "$backup" && sha256sum ./*.tar ./*.pg > SHA256SUMS)
 ```
 
-Для восстановления используйте новый каталог состояния и отдельный проект Compose. Сверьте контрольные суммы, распакуйте `operator-state.tar` в пустой каталог с правами `0700` и импортируйте те же ID образов. Создайте новые именованные тома Gitea, Jenkins и Hermes и распакуйте соответствующие архивы с `tar -xpf -` изнутри временного контейнера. Запустите только `postgres`, дайте её init-скрипту создать роли из восстановленных файлов и выполните `r5 exec -T postgres pg_restore -U postgres --exit-on-error -d "$db" < "$backup/$db.pg"` для каждой из трёх пустых баз. Запустите остальные сервисы и повторите проверки готовности, CA и маршрута Qwen. Снимки содержат секреты и закрытые результаты. Остановите проект командой `r5 --profile acceptance down`, которая сохраняет тома.
+Для восстановления используйте новый каталог состояния и отдельный проект Compose. Сверьте контрольные суммы, распакуйте `operator-state.tar` в пустой каталог с правами `0700` и проверьте наличие тех же ID образов. Задайте новые `R5_CLOSED_PROJECT`, `R5_CLOSED_STATE`, `R5_CLOSED_SUBNET_PREFIX`, `R5_CLOSED_WEB_SUBNET` и `R5_CLOSED_GATEWAY_IP`. Остановите исходный PostgreSQL после создания копии, если проверяете восстановление при недоступном источнике. Для томов используйте создание контейнеров через Compose, чтобы тома получили нужные метки.
+
+```bash
+"${r5[@]}" create --no-build --pull never gitea jenkins hermes
+for volume in gitea-data gitea-config jenkins hermes; do
+  docker run --rm -i --pull never --network none --entrypoint tar \
+    -v "${R5_CLOSED_PROJECT}_$volume:/volume" node:24.18.0-bookworm-slim \
+    -C /volume -xpf - < "$backup/$volume.tar"
+done
+"${r5[@]}" up -d --wait --no-build --pull never postgres
+for db in platform product gitea; do
+  "${r5[@]}" exec -T postgres pg_restore -U postgres --exit-on-error -d "$db" < "$backup/$db.pg"
+done
+"${r5[@]}" up -d --wait --no-build --pull never gitea jenkins gateway worker-api hermes-tls worker
+```
+
+До запуска прикладных сервисов сверьте строки и контрольные суммы таблиц всех пользовательских схем, включая схемы выпусков в базе `product`. После запуска повторите проверку HTTPS-готовности из Jenkins с локальным CA, сверку Git refs, проверку истории Jenkins и вызов модели из среды Hermes. Для чтения проверенного зеркала из Jenkins примените `git -c safe.directory=/r5/product.git -C /r5/product.git rev-parse refs/heads/r5-source`. Настройка действует только для этой команды. Снимки содержат секреты и закрытые результаты. Остановите проект командой `r5 --profile acceptance down`, которая сохраняет тома.

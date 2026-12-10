@@ -22,6 +22,9 @@ const missingPath = "/projects/00000000-0000-4000-8000-000000000099";
 const catalogSearch = (page) => page.getByRole("searchbox", { name: "Найти проект по названию" });
 const projectRow = (page, name) => page.getByRole("link", { name });
 const projectApi = (path) => `${app}/api/v1${path}`;
+const projectPromptPermissions = (path) => `${projectApi(path)}/prompts/permissions`;
+const projectApiPrefix = projectApi("/projects/");
+const isProjectLookup = (url) => url.startsWith(projectApiPrefix) && /^[a-f0-9-]{36}$/i.test(url.slice(projectApiPrefix.length));
 
 async function login(page, subject, destination) {
   await page.getByRole("link", { name: "Войти", exact: true }).click();
@@ -71,6 +74,23 @@ try {
     const page = await context.newPage();
     const extraPages = [];
     const errors = [];
+    const confirmedProjects = new Set();
+    page.on("request", (request) => {
+      const url = request.url();
+      if (request.method() !== "GET") return;
+      if (isProjectLookup(url)) confirmedProjects.delete(url);
+      if (url.startsWith(projectApiPrefix) && url.endsWith("/prompts/permissions")) {
+        const projectUrl = url.slice(0, -"/prompts/permissions".length);
+        if (!confirmedProjects.has(projectUrl) || [privatePath, missingPath].some((path) => projectApi(path) === projectUrl)) {
+          errors.push(`Unexpected prompt permissions request before project access: ${url}`);
+        }
+      }
+    });
+    page.on("response", (response) => {
+      if (response.status() === 200 && response.request().method() === "GET" && isProjectLookup(response.url())) {
+        confirmedProjects.add(response.url());
+      }
+    });
     context.on("page", (opened) => extraPages.push(opened));
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => {
@@ -80,7 +100,7 @@ try {
       if (url.startsWith(`${app}/api/`) && /\b401\b/.test(value)) return;
       const allowed404 = [app + privatePath, app + missingPath, projectApi(privatePath), projectApi(missingPath),
         `${app}/favicon.ico`, `${issuer}/favicon.ico`];
-      if (allowed404.includes(url) && /\b404\b/.test(value)) return;
+      if (allowed404.includes(url.split("?")[0]) && /\b404\b/.test(value)) return;
       errors.push(`${url.split("?")[0]} ${value}`);
     });
 
@@ -121,6 +141,18 @@ try {
 
     assert.equal((await page.goto(app + bookPath)).status(), 200);
     await showPage(page, bookPath, "BookReader");
+    await page.getByRole("link", { name: "Промпты проекта", exact: true }).waitFor();
+    const promptPath = `${bookPath}?prompts=project`;
+    assert.equal((await page.goto(app + promptPath)).status(), 200);
+    await showPage(page, promptPath, "Промпты проекта");
+    await page.getByText("Создать промпт", { exact: true }).click();
+    const draft = page.getByLabel("Текст промпта", { exact: true });
+    await draft.fill("Черновик после повторной проверки");
+    const permissionRefresh = page.waitForResponse(projectPromptPermissions(bookPath));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    assert.equal((await permissionRefresh).status(), 200);
+    assert.equal(await draft.inputValue(), "Черновик после повторной проверки");
+
     const notFound = "Страница не найдена";
     const denied = [];
     for (const path of [privatePath, missingPath]) {
@@ -133,11 +165,16 @@ try {
       }, projectApi(path));
       assert.equal(api.status, 404);
       denied.push({ api: api.text, page: await page.getByRole("main").innerText() });
+
+      const deniedEditor = `${path}?prompts=project`;
+      assert.equal((await page.goto(app + deniedEditor)).status(), 404);
+      await showPage(page, deniedEditor, notFound, "Промпты проекта");
+      assert.equal(await page.getByRole("main").innerText(), denied.at(-1).page);
     }
     assert.deepEqual(denied[0], denied[1]);
     assert.equal(extraPages.length, 0, "Navigation opened an extra tab or window");
     assert.deepEqual(errors, []);
-    console.log(`R12_NAV_OK ${viewport.width}x${viewport.height} same_tab history direct_entry common_404 console_clear`);
+    console.log(`R12_NAV_OK ${viewport.width}x${viewport.height} same_tab history direct_entry common_404 console_clear prompt_editor_direct draft_preserved scoped_prompt_requests`);
     await context.close();
   }
 } finally {

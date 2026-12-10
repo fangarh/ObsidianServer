@@ -1,0 +1,12 @@
+**
+!packages/contracts/package.json
+!packages/contracts/src/**
+!tools/r0-identity/issuer.ts
+!tools/r0-identity/package.json
+!tools/r0-identity/package-lock.json
+!tools/r1-docker/certificates.sh
+!tools/r1-docker/gateway.mjs
+!tools/r1-docker/oidc.ts
+!tools/r1-docker/registry.mjs
+!tools/r1-docker/repositories.json
+!tools/r1-docker/web-repositories.json

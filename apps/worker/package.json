@@ -13,6 +13,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "ci:work": "node src/worker/ci-worker.ts",
     "ci:review": "node src/review/ci-review.ts",
+    "ci:skill": "node src/skills/ci-skill.ts",
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {

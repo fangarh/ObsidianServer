@@ -1,0 +1,18 @@
+name: obsidian-r12-local
+
+services:
+  registry:
+    environment:
+      R1_WEB_FIXTURES: "${R1_WEB_FIXTURES:-true}"
+
+  gateway:
+    image: ${R12_GATEWAY_IMAGE:-obsidian-r12-local-gateway:latest}
+    environment:
+      R2_CHECK_PROJECT_PAGE_ACCESS: "${R2_CHECK_PROJECT_PAGE_ACCESS:-false}"
+    build:
+      context: ../../apps/web
+      dockerfile: ../../tools/r1-docker/Web.Dockerfile
+      network: none
+      additional_contexts:
+        gateway-source: .
+        web-npm-cache: ${R12_WEB_NPM_CACHE:-./.offline-web-npm-cache}

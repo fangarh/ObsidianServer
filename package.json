@@ -8,6 +8,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "memory": "node packages/cli/src/memory/memory-cli.ts",
+    "skills": "node packages/cli/src/skills/skills-cli.ts",
     "test:memory": "node --test packages/cli/test/memory.test.ts",
     "vault:import": "node packages/cli/src/obsidian/import-cli.ts",
     "r0:serve": "npm run serve -w @project-memory/r0",

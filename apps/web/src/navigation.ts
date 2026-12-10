@@ -14,6 +14,7 @@ export const platformAccessHref = "/?access=platform";
 export const projectAccessHref = (id: string) => `${projectHref(id)}?access=project`;
 export const platformPromptsHref = "/?prompts=platform";
 export const projectPromptsHref = (id: string) => `${projectHref(id)}?prompts=project`;
+export const projectSkillsHref = (id: string) => `${projectHref(id)}?skills=project`;
 
 export function readCatalogQuery() {
   return (new URLSearchParams(location.search).get("q") ?? "").slice(0, maxQueryLength);

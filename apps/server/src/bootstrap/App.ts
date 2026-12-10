@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { DatabaseError } from "pg";
 import { connectHermes } from "../../../worker/src/analysis/HermesClient.ts";
+import { ServerSkillRunner } from "../../../worker/src/skills/ServerSkillRunner.ts";
 import { createIdentity } from "../access/Identity.ts";
 import { createMcpReadAccess } from "../access/McpReadAccess.ts";
 import { ProjectError } from "../access/ProjectAccessPolicy.ts";
@@ -34,6 +35,10 @@ import { repositoryFixture } from "../projects/RepositoryMetadata.ts";
 import { RepositoryUrls } from "../projects/RepositoryUrls.ts";
 import { registerPromptRoutes } from "../prompts/PromptRoutes.ts";
 import { PromptService } from "../prompts/PromptService.ts";
+import { SkillInstallationService } from "../skills/SkillInstallationService.ts";
+import { SkillRegistry } from "../skills/SkillRegistry.ts";
+import { SkillRepository } from "../skills/SkillRepository.ts";
+import { registerSkillRoutes } from "../skills/SkillRoutes.ts";
 import type { AppConfig } from "./Config.ts";
 
 function diagnosticFields(error: unknown) {
@@ -96,6 +101,9 @@ export const App = {
       registerCommentRoutes(app, documents, comments, identity.resolve, appOrigin);
       const grants = new ServiceGrantService(pool);
       registerServiceGrantRoutes(app, grants, identity.resolve, appOrigin);
+      const skills = new SkillRegistry(new SkillRepository(), new ServerSkillRunner());
+      await skills.seed(pool);
+      registerSkillRoutes(app, new SkillInstallationService(pool, skills, documentRepository), appOrigin, identity.resolve);
       if (config.repositoryAnalysisSourcesFile) {
         const snapshots = new RepositorySnapshot(await readRepositorySources(config.repositoryAnalysisSourcesFile));
         const publisher = new GeneratedDocumentPublisher(documentRepository, documents, snapshots);
@@ -127,7 +135,8 @@ export const App = {
                    AND to_regclass('document_search') IS NOT NULL AND to_regclass('document_links') IS NOT NULL
                    AND to_regclass('document_comments') IS NOT NULL AND to_regclass('document_comment_events') IS NOT NULL
                    AND to_regclass('ci_runs') IS NOT NULL AND to_regclass('ci_document_checks') IS NOT NULL
-                   AND to_regclass('ci_pr_runs') IS NOT NULL AS ready
+                   AND to_regclass('ci_pr_runs') IS NOT NULL AND to_regclass('skill_versions') IS NOT NULL
+                   AND to_regclass('skill_installations') IS NOT NULL AND to_regclass('skill_ci_grants') IS NOT NULL AS ready
           `);
           if (result.ready) return { status: "ready" };
         } catch (error) {

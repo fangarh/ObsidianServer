@@ -15,7 +15,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "check": "npm run typecheck",
     "test:identity": "node --test test/identity.test.ts",
-    "test:projects": "node --import tsx --test test/projects.test.ts"
+    "test:projects": "node --import tsx --test test/projects.test.ts",
+    "test:skills": "node --import tsx --test test/skills.test.ts"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.5",

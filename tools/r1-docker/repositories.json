@@ -1,0 +1,24 @@
+[
+  {
+    "provider": "github",
+    "locator": "synthetic/bookreader",
+    "repositoryId": "1001",
+    "name": "BookReader",
+    "url": "https://repositories.example.invalid/synthetic/bookreader",
+    "defaultBranch": "main",
+    "projectName": "BookReader",
+    "description": "Читалка книг и заметок.",
+    "status": "active"
+  },
+  {
+    "provider": "github",
+    "locator": "synthetic/field-notes",
+    "repositoryId": "1002",
+    "name": "Field Notes",
+    "url": "https://repositories.example.invalid/synthetic/field-notes",
+    "defaultBranch": "main",
+    "projectName": "Field Notes",
+    "description": "Рабочий журнал полевых наблюдений.",
+    "status": "active"
+  }
+]

@@ -15,6 +15,9 @@
     "./runs": "./src/runs.ts",
     "./repository-analysis": "./src/repository-analysis.ts",
     "./sections": "./src/sections.ts",
+    "./skills": "./src/skills.ts",
+    "./skill-catalog": "./src/skill-catalog.ts",
+    "./skill-integrity": "./src/skill-integrity.ts",
     "./vault-import": "./src/vault-import.ts"
   },
   "dependencies": {
