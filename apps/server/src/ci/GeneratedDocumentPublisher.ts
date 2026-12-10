@@ -1,5 +1,6 @@
+import type { CommitSha } from "@project-memory/contracts/ids";
 import type { DocumentRevision, SourceRef } from "@project-memory/contracts/knowledge";
-import { evidenceMarkdown } from "@project-memory/contracts/repository-analysis";
+import { documentationProfile, evidenceMarkdown, usesRepositoryResearch } from "@project-memory/contracts/repository-analysis";
 import type { AnalysisCandidate, RegistrationRequest, WorkerScope } from "@project-memory/contracts/repository-analysis";
 import type { z } from "zod";
 import { ProjectError } from "../access/ProjectAccessPolicy.ts";
@@ -9,15 +10,17 @@ import { RepositoryEvidenceValidator } from "./RepositoryEvidenceValidator.ts";
 import type { RepositorySnapshot } from "./RepositorySnapshot.ts";
 
 export type Target = z.infer<typeof WorkerScope>["targets"][number];
-export type Base = { key: Target["key"]; expectedRevisionId: DocumentRevision["id"] | null };
+export type Base = { key: Target["key"]; expectedRevisionId: DocumentRevision["id"] | null; baseSha?: CommitSha };
 export type Check = {
-  revisionId: DocumentRevision["id"]; commitSha: string; state: "verified" | "stale"; sources: SourceRef[];
+  revisionId: DocumentRevision["id"]; commitSha: string; state: "verified" | "stale"; sources: SourceRef[]; bindingVersion: number;
 };
 
 export async function documentCheck({ client, projectId }: DocumentReadAccess, key: Target["key"]) {
   const { rows: [check] } = await client.query<Check>(`
-    SELECT revision_id AS "revisionId", commit_sha AS "commitSha", state, sources
-    FROM ci_document_checks WHERE project_id = $1 AND key = $2
+    SELECT checks.revision_id AS "revisionId", checks.commit_sha AS "commitSha", checks.state, checks.sources,
+           run.binding_version AS "bindingVersion"
+    FROM ci_document_checks checks JOIN ci_runs run ON (run.project_id, run.id) = (checks.project_id, checks.run_id)
+    WHERE checks.project_id = $1 AND checks.key = $2
   `, [projectId, key]);
   return check;
 }
@@ -53,11 +56,14 @@ export class GeneratedDocumentPublisher {
   ) {
     const source = this.#snapshots.source(request.repository);
     const index = await this.#snapshots.index(source, request.commitSha);
+    const researchProfile = usesRepositoryResearch(request.profileVersion);
+    const page = documentationProfile(request.profileVersion);
     const results = [];
     for (const candidate of candidates) {
       const { key, kind, expectedRevisionId } = candidate;
       const target = targets.find((item) => item.key === key && item.kind === kind);
-      if (!target || !bases.some((base) => base.key === key && base.expectedRevisionId === expectedRevisionId)) {
+      const base = bases.find((item) => item.key === key && item.expectedRevisionId === expectedRevisionId);
+      if (!target || !base || (page && (page.key !== key || kind !== "documentation"))) {
         results.push({ key, status: "skipped", reason: "outside_scope_or_invalid_base" });
         continue;
       }
@@ -71,9 +77,13 @@ export class GeneratedDocumentPublisher {
       }
       const check = current && await documentCheck(access, key);
       const managed = current === null || (check && check.revisionId === current);
-      const { sources, verified } = await this.#validator.validate(request, candidate);
+      const { sources, verified } = await this.#validator.validate(request, candidate, researchProfile ? base.baseSha : undefined);
+      if (researchProfile && !verified) {
+        results.push({ key, status: "skipped", reason: "unverified_evidence" });
+        continue;
+      }
       const evidenceOnly = candidate.markdown === evidenceMarkdown(candidate);
-      const eligible = verified && evidenceOnly && candidate.purpose === "fact" && managed &&
+      const eligible = !researchProfile && verified && evidenceOnly && candidate.purpose === "fact" && managed &&
         (kind === "overview" || kind === "architecture");
       const anotherOverview = kind === "overview" && (await this.#repository.listCurrent(access.client, access.projectId))
         .some((document) => document.kind === "overview" && document.key !== key);

@@ -8,6 +8,7 @@ const kindLabels = {
   architecture: "Архитектура",
   decision: "Решение",
   roadmap: "Роадмап",
+  documentation: "Документация",
 };
 
 type DocumentKind = keyof typeof kindLabels;
@@ -183,6 +184,10 @@ export function projectSearchEndpoint(projectId: string, q: string): Endpoint<Pr
 }
 
 export function documentTitle({ key, kind }: Pick<PublishedDocument, "key" | "kind">): string {
+  if (kind === "documentation") {
+    if (key === "documentation/workflows") return "Сценарии и бизнес-правила";
+    if (key === "documentation/integrations") return "Интерфейсы и интеграции";
+  }
   const label = kindLabels[kind];
   if (key === kind || (kind === "decision" && key === "decisions")) return kind === "decision" ? "Решения" : label;
 

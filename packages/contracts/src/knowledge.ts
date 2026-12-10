@@ -4,7 +4,7 @@ import { GenerationProvenance } from "./sections.ts";
 
 export { DocumentKey, RevisionId } from "./ids.ts";
 
-export const DocumentKind = z.enum(["overview", "requirements", "architecture", "decision", "roadmap"]);
+export const DocumentKind = z.enum(["overview", "requirements", "architecture", "decision", "roadmap", "documentation"]);
 export const DocumentOrigin = z.enum(["manual", "vault-import", "repository-analysis"]);
 export const DocumentState = z.strictObject({
   role: z.enum(["fact", "decision", "proposal"]),

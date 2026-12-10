@@ -44,6 +44,7 @@ export const GenerationProvenance = z.strictObject({
   ...SectionPrompts.shape,
   sources: z.array(SourceRevision.extend({ markdownSha256: z.string().regex(/^[0-9a-f]{64}$/) })).max(8),
   profileVersion: AnalysisProfileVersion,
+  modelPromptVersionId: PromptVersionId.optional(),
 });
 export type GenerationProvenance = z.infer<typeof GenerationProvenance>;
 

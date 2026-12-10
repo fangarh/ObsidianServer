@@ -3,10 +3,12 @@ import type { Endpoint } from "../api";
 
 export type Kind = "system" | "user";
 export type PromptPermissions = { canManage: boolean; canPrepare: boolean; canApply: boolean };
-type Prompt = { id: string; kind: Kind; title: string; stateVersion: number; activeVersionId: string | null };
-type VersionInfo = { id: string; number: number; authorUserId: string; createdAt: string };
+export type Prompt = {
+  id: string; kind: Kind; title: string; stateVersion: number; activeVersionId: string | null; purpose?: string | null;
+};
+type VersionInfo = { id: string; number: number; authorUserId: string | null; createdAt: string };
 type Version = VersionInfo & { text: string };
-type Activation = { stateVersion: number; versionId: string; previousVersionId: string | null; actorUserId: string; recordedAt: string };
+type Activation = { stateVersion: number; versionId: string; previousVersionId: string | null; actorUserId: string | null; recordedAt: string };
 type History = Prompt & { versions: VersionInfo[]; activations: Activation[] };
 type Preparer = { userId: string };
 type Assignment = { id: string; projectId: string; projectName: string; grantedAt: string; revokedAt: string | null };
@@ -19,12 +21,14 @@ const isDate = (value: unknown) => typeof value === "string" && Number.isFinite(
 const isKind = (value: unknown) => value === "system" || value === "user";
 const isNumber = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value > 0;
 const isPrompt = (value: unknown): value is Prompt => isRecord(value) && isId(value.id) && isKind(value.kind) &&
-  typeof value.title === "string" && isNumber(value.stateVersion) && (value.activeVersionId === null || isId(value.activeVersionId));
+  typeof value.title === "string" && isNumber(value.stateVersion) && (value.activeVersionId === null || isId(value.activeVersionId)) &&
+  (value.purpose == null || typeof value.purpose === "string");
 const isVersionInfo = (value: unknown): value is VersionInfo => isRecord(value) && isId(value.id) && isNumber(value.number) &&
-  isId(value.authorUserId) && isDate(value.createdAt);
+  (value.authorUserId === null || isId(value.authorUserId)) && isDate(value.createdAt);
 const isVersion = (value: unknown): value is Version => isRecord(value) && typeof value.text === "string" && isVersionInfo(value);
 const isActivation = (value: unknown): value is Activation => isRecord(value) && isNumber(value.stateVersion) && isId(value.versionId) &&
-  (value.previousVersionId === null || isId(value.previousVersionId)) && isId(value.actorUserId) && isDate(value.recordedAt);
+  (value.previousVersionId === null || isId(value.previousVersionId)) &&
+  (value.actorUserId === null || isId(value.actorUserId)) && isDate(value.recordedAt);
 const isHistory = (value: unknown): value is History => isRecord(value) && Array.isArray(value.versions) &&
   value.versions.every(isVersionInfo) && Array.isArray(value.activations) && value.activations.every(isActivation) && isPrompt(value);
 const isPermissions = (value: unknown): value is PromptPermissions => isRecord(value) && typeof value.canManage === "boolean" &&

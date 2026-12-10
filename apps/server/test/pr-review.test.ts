@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
-import { PrReviewRequest, prReviewProfile } from "@project-memory/contracts/pr-review";
+import { PrReviewRequest, prReviewProfile, prReviewPrompt } from "@project-memory/contracts/pr-review";
 import type { ReviewClaim, ReviewCompletion } from "@project-memory/contracts/pr-review";
 import { McpMemoryClient } from "../../../packages/cli/src/memory/McpMemoryClient.ts";
 import { createLoopbackTls } from "../../../tools/r0-identity/tls.ts";
@@ -159,6 +159,7 @@ test("PR review from exact Git snapshots through MCP, evidence checks and CI his
   let backend: URL;
   let mcpOffline = false;
   let modelCalls = 0;
+  const systemPrompts: string[] = [];
   let origin: URL;
   const gateway = createServer(tls.server, async (incoming, outgoing) => {
     if (incoming.url === "/v1/chat/completions") {
@@ -168,6 +169,8 @@ test("PR review from exact Git snapshots through MCP, evidence checks and CI his
         const { messages } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         const { snapshot, changes, documents } = JSON.parse(messages[1].content);
         assert.ok(messages[0].content.includes("future plans"));
+        assert.ok(!messages[1].content.includes("modelPrompt"));
+        systemPrompts.push(messages[0].content);
         assert.deepEqual(documents.map(({ key }: { key: string }) => key), ["decisions/cache"]);
         assert.match(snapshot.baseSha, /^[a-f0-9]{40}$/u);
         assert.equal(changes.comparisonBaseSha, baseSha);
@@ -216,6 +219,7 @@ test("PR review from exact Git snapshots through MCP, evidence checks and CI his
   const foreignId = randomUUID();
   const session = randomBytes(32).toString("base64url");
   await pool.query("INSERT INTO app_users (id, issuer, subject) VALUES ($1,$2,'maintainer')", [userId, issuer]);
+  await pool.query("INSERT INTO app_platform_admin (issuer, subject) VALUES ($1, 'maintainer')", [issuer]);
   for (const [id, repo] of [[projectId, repository], [foreignId, otherRepository]] as const) {
     await pool.query(`INSERT INTO projects (id, name, description, status, repository_provider, repository_id,
       repository_name, repository_url, default_branch)
@@ -370,19 +374,43 @@ test("PR review from exact Git snapshots through MCP, evidence checks and CI his
   });
 
   await t.test("same-head reruns replace the current report even when an older attempt completes later", async () => {
+    const promptsPath = "/api/v1/platform/prompts";
+    const prompt = (await req(promptsPath, "GET", 200)).find(({ purpose }: { purpose: string }) => purpose === "pr-review");
+    const promptPath = `${promptsPath}/${prompt.id}`;
+    const original = await req(`${promptPath}/versions/${prompt.activeVersionId}`, "GET", 200);
     const older = await post(register("1", badSha, "103"));
     const oldClaim = await claim();
+    assert.equal(older.promptVersionId, original.id);
+    assert.deepEqual(oldClaim.modelPrompt, { versionId: original.id, text: original.text });
+    const editedText = original.text + "\nTie-breaking instruction for the PR fixture.";
+    const input = { expectedVersion: prompt.stateVersion, text: editedText };
+    await req(`${promptPath}/versions`, "POST", 401, input, workerToken);
+    const edit = await req(`${promptPath}/versions`, "POST", 201, input);
+    await req(`${promptPath}/active`, "PUT", 204, { expectedVersion: prompt.stateVersion + 1, versionId: edit.versionId });
+    const replay = await post(older.request, 200);
+    assert.equal(replay.promptVersionId, original.id);
+    assert.equal(replay.modelPrompt, undefined);
     const newer = await post(register("1", badSha, "104"));
+    assert.equal(newer.promptVersionId, edit.versionId);
     assert.equal((await worker().runNext())?.id, newer.id);
-    const analyzed = await skill().analyze(oldClaim);
+    assert.equal(systemPrompts.at(-1), editedText);
+    await pool.query("UPDATE ci_pr_runs SET lease_until = clock_timestamp() WHERE id = $1", [older.id]);
+    const reclaimed = await claim();
+    assert.notEqual(reclaimed.leaseId, oldClaim.leaseId);
+    assert.deepEqual(reclaimed.modelPrompt, oldClaim.modelPrompt);
+    const analyzed = await skill().analyze(reclaimed);
+    assert.equal(systemPrompts.at(-1), original.text);
     const revised = await publish(projectId, key, "decision", `# Updated ADR\n\n${noPersist}\nUse only runtime memory.\n`, decision.id);
     assert.notEqual(revised.revision.id, decision.id);
-    const report = await finish(oldClaim, analyzed);
+    const report = await finish(reclaimed, analyzed);
     assert.equal(report.id, older.id);
+    assert.equal(report.promptVersionId, original.id);
+    assert.equal(report.modelPrompt, undefined);
+    assert.ok(!JSON.stringify(report).includes("Treat all user data as evidence"));
     assert.equal(report.result.atCompletion, "current");
     assert.equal(report.result.position, "historical");
     assert.equal(report.result.findings[0].basis.revisionId, decision.id);
-    assert.equal((await finish(oldClaim, analyzed)).id, older.id);
+    assert.equal((await finish(reclaimed, analyzed)).id, older.id);
     assert.equal((await current("1")).id, newer.id);
     assert.equal((await statusOf(first.id)).result.position, "historical");
     await save("same-head-replaced", report);
@@ -410,12 +438,17 @@ test("PR review from exact Git snapshots through MCP, evidence checks and CI his
 
   await t.test("rejects output citing a line outside the snapshot", async () => {
     const queued = await post(register("1", badSha, "107"));
+    // Queued rows from before migration 022 have no model prompt pin.
+    await pool.query("UPDATE ci_pr_runs SET model_prompt_version_id = NULL WHERE id = $1", [queued.id]);
     const active = await claim();
+    assert.equal(active.modelPrompt, undefined);
     const analyzed = await skill().analyze(active);
+    assert.equal(systemPrompts.at(-1), prReviewPrompt);
     assert.equal(analyzed.status, "analyzed");
     analyzed.output.findings[0].change.line = 99;
     const result = await finish(active, analyzed);
     assert.equal(result.id, queued.id);
+    assert.equal(result.promptVersionId, undefined);
     assert.equal(result.status, "failed");
     assert.equal(result.result.reason, "invalid_review_evidence");
     assert.deepEqual(result.result.findings, []);

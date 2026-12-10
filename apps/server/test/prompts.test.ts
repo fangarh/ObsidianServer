@@ -3,10 +3,15 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import {
+  ModelPromptPurpose, documentationIntegrationsPrompt, documentationIntegrationsStepsPrompt,
+  documentationWorkflowsPrompt, documentationWorkflowsStepsPrompt,
+} from "@project-memory/contracts/prompts";
 import type { FastifyInstance } from "fastify";
 import { App } from "../src/bootstrap/App.ts";
 import { migrate } from "../src/db/Migrations.ts";
 import { createPool } from "../src/db/Pool.ts";
+import { seedModelPrompts, selectModelPrompt, selectModelPromptVersion } from "../src/prompts/ModelPrompts.ts";
 
 const database = process.env.R25_PROMPTS_TEST_DATABASE_URL;
 const playwright = process.env.R25_PROMPTS_TEST_PLAYWRIGHT;
@@ -36,12 +41,15 @@ test("R2.5 preserves exact prompt versions and enforces scoped preparation, acti
   await pool.query(`CREATE SCHEMA ${schema}`);
   await pool.query("CREATE TABLE schema_migrations (version bigint PRIMARY KEY, name text NOT NULL, checksum text NOT NULL)");
   const migrationNames = (await readdir(migrationDirectory)).filter((name) => name.endsWith(".sql")).sort();
-  for (const [index, name] of migrationNames.slice(0, 15).entries()) {
-    const sql = await readFile(new URL(name, migrationDirectory), "utf8");
-    const checksum = createHash("sha256").update(sql.replaceAll("\r\n", "\n")).digest("hex");
-    await pool.query(sql);
-    await pool.query("INSERT INTO schema_migrations VALUES ($1, $2, $3)", [index + 1, name, checksum]);
+  async function applyBaseline(from: number, through: number) {
+    for (const [index, name] of migrationNames.slice(from, through).entries()) {
+      const sql = await readFile(new URL(name, migrationDirectory), "utf8");
+      const checksum = createHash("sha256").update(sql.replaceAll("\r\n", "\n")).digest("hex");
+      await pool.query(sql);
+      await pool.query("INSERT INTO schema_migrations VALUES ($1, $2, $3)", [from + index + 1, name, checksum]);
+    }
   }
+  await applyBaseline(0, 15);
 
   async function project(name: string) {
     const { rows: [{ id }] } = await pool.query<{ id: string }>(`
@@ -76,7 +84,40 @@ test("R2.5 preserves exact prompt versions and enforces scoped preparation, acti
   `).then(({ rows }) => rows[0]);
   const before = await projectSnapshot();
   assert.equal(migrationNames[15], "016-prompt-versions.sql");
-  assert.deepEqual(await migrate(pool), migrationNames.slice(15));
+  await applyBaseline(15, 21);
+  const { rows: [{ id: existingPromptId }] } = await pool.query(`
+    INSERT INTO prompts (kind, title, created_by) VALUES ('system', 'Existing platform prompt', $1) RETURNING id
+  `, [admin.userId]);
+  const { rows: [{ id: existingVersionId }] } = await pool.query(`
+    INSERT INTO prompt_versions (prompt_id, number, body, author_user_id)
+    VALUES ($1, 1, 'Existing immutable text', $2) RETURNING id
+  `, [existingPromptId, admin.userId]);
+  await pool.query("UPDATE prompts SET state_version = 2, active_version_id = $2 WHERE id = $1", [existingPromptId, existingVersionId]);
+  await pool.query(`
+    INSERT INTO prompt_activation_events (prompt_id, state_version, version_id, actor_user_id)
+    VALUES ($1, 2, $2, $3)
+  `, [existingPromptId, existingVersionId, admin.userId]);
+  assert.equal(migrationNames[21], "022-model-prompts.sql");
+  await applyBaseline(21, 22);
+  const { rows: [{ id: incumbentId }] } = await pool.query<{ id: string }>(`
+    INSERT INTO prompts (kind, title, purpose)
+    VALUES ('system', 'Existing repository refresh profile', 'repository-refresh-v1') RETURNING id
+  `);
+  const { rows: [incumbentDefault, incumbentEdit] } = await pool.query<{ id: string }>(`
+    INSERT INTO prompt_versions (prompt_id, number, body, author_user_id)
+    VALUES ($1, 1, 'Incumbent default', NULL), ($1, 2, 'Incumbent active edit', $2) RETURNING id
+  `, [incumbentId, admin.userId]);
+  await pool.query("UPDATE prompts SET state_version = 3, active_version_id = $2 WHERE id = $1", [incumbentId, incumbentEdit.id]);
+  await pool.query(`
+    INSERT INTO prompt_activation_events (prompt_id, state_version, version_id, previous_version_id, actor_user_id)
+    VALUES ($1, 1, $2, NULL, NULL), ($1, 3, $3, $2, $4)
+  `, [incumbentId, incumbentDefault.id, incumbentEdit.id, admin.userId]);
+  await pool.query(`
+    INSERT INTO prompt_project_assignments (prompt_id, version_id, project_id, granted_by) VALUES ($1, $2, $3, $4)
+  `, [incumbentId, incumbentDefault.id, right.id, admin.userId]);
+  assert.equal(migrationNames[22], "023-documentation-prompts.sql");
+  assert.equal(migrationNames[25], "026-documentation-step-prompts.sql");
+  assert.deepEqual(await migrate(pool), migrationNames.slice(22));
   assert.deepEqual(await projectSnapshot(), before);
   app = await App.build({ databaseUrl: databaseUrl.href,
     identity: { issuer, appOrigin: origin, clientId: "prompt-test", clientSecret: "prompt-test" },
@@ -106,7 +147,22 @@ test("R2.5 preserves exact prompt versions and enforces scoped preparation, acti
   const projectSystem = await create(left.path, leftOwner, "system", "Правила проекта");
   await create(left.path, leftOwner, "user", "Уточнение проекта");
   const foreignSystem = await create(right.path, rightOwner, "system", "Другой проект");
-  assert.deepEqual((await expect(200, platform, admin)).map(({ kind }: { kind: string }) => kind).sort(), ["system", "user"]);
+  const platformPrompts: { id: string; kind: string; purpose?: string; activeVersionId: string; stateVersion: number }[] =
+    await expect(200, platform, admin);
+  assert.deepEqual(platformPrompts.filter(({ purpose }) => !purpose).map(({ kind }) => kind).sort(), ["system", "system", "user"]);
+  const existing = await expect(200, `${platform}/${existingPromptId}`, admin);
+  assert.equal(existing.purpose, undefined);
+  assert.equal(existing.activeVersionId, existingVersionId);
+  assert.equal(existing.versions[0].authorUserId, admin.userId);
+  assert.equal(existing.activations[0].actorUserId, admin.userId);
+  assert.equal((await expect(200, `${platform}/${existingPromptId}/versions/${existingVersionId}`, admin)).text,
+    "Existing immutable text");
+  const incumbent = await expect(200, `${platform}/${incumbentId}`, admin);
+  assert.equal(incumbent.purpose, "repository-refresh-v1");
+  assert.equal(incumbent.activeVersionId, incumbentEdit.id);
+  assert.deepEqual(incumbent.versions.map(({ id }: { id: string }) => id), [incumbentEdit.id, incumbentDefault.id]);
+  assert.deepEqual(incumbent.activations.map(({ versionId }: { versionId: string }) => versionId), [incumbentEdit.id, incumbentDefault.id]);
+  assert.equal((await expect(200, `${platform}/${incumbentId}/versions/${incumbentDefault.id}/projects`, admin))[0].projectId, right.id);
   assert.deepEqual((await expect(200, left.path, leftOwner)).map(({ kind }: { kind: string }) => kind).sort(), ["system", "user"]);
   await expect(401, platform);
   await expect(403, platform, leftOwner);
@@ -117,6 +173,80 @@ test("R2.5 preserves exact prompt versions and enforces scoped preparation, acti
   await expect(403, left.path, leftOwner, "POST", { kind: "user", title: "No", text: "Denied" }, issuer);
   await expect(400, left.path, leftOwner, "POST", { kind: "user", title: "No", text: "\n\t " });
   await expect(400, left.path, leftOwner, "POST", { kind: "user", title: "No", text: "Текст с \ud800" });
+
+  await t.test("system seeds are active, immutable, attributable and safe to reseed after activation", async () => {
+    const seeded = platformPrompts.filter(({ purpose }) => purpose);
+    assert.deepEqual(seeded.map(({ purpose }) => purpose).sort(), [...ModelPromptPurpose.options].sort());
+    const model = seeded.find(({ purpose }) => purpose === "repository-bootstrap")!;
+    const path = `${platform}/${model.id}`;
+    const first = await expect(200, `${path}/versions/${model.activeVersionId}`, admin);
+    const history = await expect(200, path, admin);
+    assert.equal(first.authorUserId, null);
+    assert.equal(first.number, 1);
+    assert.equal(history.purpose, model.purpose);
+    assert.deepEqual(history.versions.map(({ id, authorUserId }: { id: string; authorUserId: string | null }) =>
+      [id, authorUserId]), [[model.activeVersionId, null]]);
+    assert.equal(history.activations[0].actorUserId, null);
+    assert.equal(history.activations[0].versionId, first.id);
+    await expect(404, path, leftOwner);
+    await expect(400, platform, admin, "POST", { kind: "system", title: "Conflicting purpose", text: "Test", purpose: model.purpose });
+    await assert.rejects(pool.query("UPDATE prompt_versions SET body = 'changed' WHERE id = $1", [first.id]),
+      { code: "55000" });
+
+    const text = "Editable model instructions";
+    const edited = await expect(201, `${path}/versions`, admin, "POST", { expectedVersion: model.stateVersion, text });
+    await expect(204, `${path}/active`, admin, "PUT", { expectedVersion: model.stateVersion + 1, versionId: edited.versionId });
+    const updated = await expect(200, path, admin);
+    await Promise.all([seedModelPrompts(pool), seedModelPrompts(pool)]);
+    assert.deepEqual(await expect(200, path, admin), updated);
+    assert.equal(updated.versions[0].authorUserId, admin.userId);
+    assert.equal(updated.activations[0].actorUserId, admin.userId);
+    const client = await pool.connect();
+    try {
+      assert.deepEqual(await selectModelPrompt(client, "repository-bootstrap"), { versionId: edited.versionId, text });
+      assert.deepEqual(await selectModelPromptVersion(client, "repository-bootstrap", first.id), { versionId: first.id, text: first.text });
+      await assert.rejects(selectModelPromptVersion(client, "repository-refresh", first.id), /Pinned model prompt unavailable/);
+      await assert.rejects(selectModelPromptVersion(client, "repository-bootstrap", projectSystem.versionId),
+        /Pinned model prompt unavailable/);
+    } finally {
+      client.release();
+    }
+  });
+
+  await t.test("Documentation defaults have independent version histories and support rollback", async () => {
+    const defaults = [
+      ["documentation-workflows", documentationWorkflowsPrompt],
+      ["documentation-integrations", documentationIntegrationsPrompt],
+      ["documentation-workflows-steps", documentationWorkflowsStepsPrompt],
+      ["documentation-integrations-steps", documentationIntegrationsStepsPrompt],
+    ] as const;
+    const client = await pool.connect();
+    try {
+      for (const [purpose, initialText] of defaults) {
+        const model = platformPrompts.find((prompt) => prompt.purpose === purpose)!;
+        const path = `${platform}/${model.id}`;
+        const initial = { versionId: model.activeVersionId, text: initialText };
+        assert.deepEqual(await selectModelPrompt(client, purpose), initial);
+        const draft = await expect(201, `${path}/versions`, admin, "POST", {
+          expectedVersion: model.stateVersion, text: `Edited ${purpose}`,
+        });
+        assert.deepEqual(await selectModelPrompt(client, purpose), initial);
+        await expect(204, `${path}/active`, admin, "PUT", { expectedVersion: model.stateVersion + 1, versionId: draft.versionId });
+        assert.deepEqual(await selectModelPrompt(client, purpose), { versionId: draft.versionId, text: `Edited ${purpose}` });
+        assert.deepEqual(await selectModelPromptVersion(client, purpose, initial.versionId), initial);
+        for (const [otherPurpose, otherText] of defaults) {
+          if (otherPurpose === purpose) continue;
+          const other = platformPrompts.find((prompt) => prompt.purpose === otherPurpose)!;
+          assert.deepEqual(await selectModelPrompt(client, otherPurpose), { versionId: other.activeVersionId, text: otherText });
+          await assert.rejects(selectModelPromptVersion(client, otherPurpose, draft.versionId), /Pinned model prompt unavailable/);
+        }
+        await expect(204, `${path}/active`, admin, "PUT", { expectedVersion: model.stateVersion + 2, versionId: initial.versionId });
+        assert.deepEqual(await selectModelPrompt(client, purpose), initial);
+      }
+    } finally {
+      client.release();
+    }
+  });
 
   const prompt = `${platform}/${platformSystem.id}`;
   const firstVersion = platformSystem.versionId;

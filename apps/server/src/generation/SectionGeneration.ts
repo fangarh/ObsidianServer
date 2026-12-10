@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DocumentKey, RevisionId } from "@project-memory/contracts/knowledge";
+import type { ModelPrompt } from "@project-memory/contracts/prompts";
 import { SectionAnalysisOutput } from "@project-memory/contracts/sections";
 import type {
   GenerationProvenance, GenerationTarget, SectionGenerationRequest, SectionPromptBinding, SectionPrompts,
@@ -12,6 +13,7 @@ import { documentNotFound } from "../documents/DocumentService.ts";
 import type { DocumentProjectAccess, DocumentService } from "../documents/DocumentService.ts";
 import { MarkdownParser } from "../documents/MarkdownParser.ts";
 import { ProjectSections } from "../projects/ProjectSections.ts";
+import { selectModelPrompt } from "../prompts/ModelPrompts.ts";
 import type { PromptAccess, PromptService } from "../prompts/PromptService.ts";
 
 const systemSections = [
@@ -27,6 +29,7 @@ export type SectionAnalysisInput = {
   targetMarkdown: string;
   system: string;
   user: string | null;
+  modelPrompt?: ModelPrompt;
   sources: Array<GenerationProvenance["sources"][number] & { markdown: string }>;
 };
 export type SectionAnalyzer = {
@@ -237,10 +240,12 @@ export class SectionGeneration {
         markdownSha256: createHash("sha256").update(source.markdown).digest("hex") });
     }
 
+    const modelPrompt = this.#analyzer.hermes ? await selectModelPrompt(client, "section-generation") : undefined;
     const provenance: GenerationProvenance = {
       runId: request.runId, sectionKey: request.sectionKey, headingId: request.headingId,
       baseRevisionId: base.id, system: binding.system, user: binding.user, profileVersion: request.profileVersion,
       sources: sources.map(({ key, revisionId, markdownSha256 }) => ({ key, revisionId, markdownSha256 })),
+      ...(modelPrompt && { modelPromptVersionId: modelPrompt.versionId }),
     };
     const callId = this.#analyzer.hermes ? randomUUID() : null;
     const { rows: [run] } = await client.query<Run>(`
@@ -250,7 +255,8 @@ export class SectionGeneration {
       RETURNING ${runColumns}
     `, [projectId, request.runId, request.sectionKey, request.documentKey, base.id, userId,
       JSON.stringify(request), JSON.stringify(provenance), callId, callId ? 510 : 120]);
-    return { run, analysis: { provenance, targetMarkdown, ...prompts, sources }, base, analyzer: this.#analyzer };
+    const analysis: SectionAnalysisInput = { provenance, targetMarkdown, ...prompts, sources, ...(modelPrompt && { modelPrompt }) };
+    return { run, analysis, base, analyzer: this.#analyzer };
   }
 
   async run(withProject: WithProject, input: SectionGenerationRequest, onError: (error: unknown) => void) {

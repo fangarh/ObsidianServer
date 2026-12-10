@@ -1,5 +1,6 @@
 .gitattributes
 .gitignore
+README.md
 apps/server/.npmrc
 apps/server/migrations/001-identity.sql
 apps/server/migrations/002-projects.sql
@@ -22,6 +23,11 @@ apps/server/migrations/018-repository-analysis.sql
 apps/server/migrations/019-hermes-receipts.sql
 apps/server/migrations/020-pr-review.sql
 apps/server/migrations/021-skills.sql
+apps/server/migrations/022-model-prompts.sql
+apps/server/migrations/023-documentation-prompts.sql
+apps/server/migrations/024-documentation-kind.sql
+apps/server/migrations/025-documentation-checkpoints.sql
+apps/server/migrations/026-documentation-step-prompts.sql
 apps/server/package-lock.json
 apps/server/package.json
 apps/server/src/access/Identity.ts
@@ -40,9 +46,15 @@ apps/server/src/bootstrap/Config.ts
 apps/server/src/ci/CiGrants.ts
 apps/server/src/ci/CiRoutes.ts
 apps/server/src/ci/CiRunService.ts
+apps/server/src/ci/DocumentationCheckpoints.ts
+apps/server/src/ci/DocumentationSteps.ts
 apps/server/src/ci/GeneratedDocumentPublisher.ts
 apps/server/src/ci/PrReviewService.ts
 apps/server/src/ci/RepositoryEvidenceValidator.ts
+apps/server/src/ci/RepositoryGitObjects.ts
+apps/server/src/ci/RepositoryResearch.ts
+apps/server/src/ci/RepositoryResearchIndex.ts
+apps/server/src/ci/RepositorySearchTerms.ts
 apps/server/src/ci/RepositorySnapshot.ts
 apps/server/src/code/CodeLinkEvidence.ts
 apps/server/src/code/CodeLinkResolver.ts
@@ -73,6 +85,7 @@ apps/server/src/projects/ProjectSections.ts
 apps/server/src/projects/ProjectService.ts
 apps/server/src/projects/RepositoryMetadata.ts
 apps/server/src/projects/RepositoryUrls.ts
+apps/server/src/prompts/ModelPrompts.ts
 apps/server/src/prompts/PromptRoutes.ts
 apps/server/src/prompts/PromptService.ts
 apps/server/src/skills/SkillInstallationService.ts
@@ -80,9 +93,11 @@ apps/server/src/skills/SkillRegistry.ts
 apps/server/src/skills/SkillRepository.ts
 apps/server/src/skills/SkillRoutes.ts
 apps/server/test/architecture.test.ts
+apps/server/test/ci-documentation-checkpoints.test.ts
 apps/server/test/ci-runs.test.ts
 apps/server/test/code-links.test.ts
 apps/server/test/comments.test.ts
+apps/server/test/documentation-steps.test.ts
 apps/server/test/documents.test.ts
 apps/server/test/identity.test.ts
 apps/server/test/mcp-access.test.ts
@@ -94,6 +109,9 @@ apps/server/test/pr-review.test.ts
 apps/server/test/project-sections.test.ts
 apps/server/test/projects.test.ts
 apps/server/test/prompts.test.ts
+apps/server/test/repository-metadata.test.ts
+apps/server/test/repository-research-index.test.ts
+apps/server/test/repository-research.test.ts
 apps/server/test/section-generation.test.ts
 apps/server/test/skills.test.ts
 apps/server/tsconfig.json
@@ -120,6 +138,7 @@ apps/web/src/comments/selection.ts
 apps/web/src/documents/DocumentMarkdown.tsx
 apps/web/src/documents/DocumentNavigation.tsx
 apps/web/src/documents/DocumentReader.tsx
+apps/web/src/documents/DocumentationRuns.tsx
 apps/web/src/documents/MarkdownEditor.tsx
 apps/web/src/documents/ProjectSearch.tsx
 apps/web/src/documents/api.ts
@@ -134,6 +153,7 @@ apps/web/src/projects/ProjectCatalogPage.tsx
 apps/web/src/projects/ProjectList.tsx
 apps/web/src/projects/ProjectPage.tsx
 apps/web/src/projects/SectionSettings.tsx
+apps/web/src/projects/documentationRunsApi.ts
 apps/web/src/projects/sectionsApi.ts
 apps/web/src/prompts/PromptFeedback.tsx
 apps/web/src/prompts/PromptGrants.tsx
@@ -143,9 +163,11 @@ apps/web/src/skills/SkillCatalogPage.tsx
 apps/web/src/skills/api.ts
 apps/web/src/styles.css
 apps/web/test/code-links.test.ts
+apps/web/test/documentation-runs.browser.mjs
 apps/web/test/project-navigation.browser.mjs
 apps/web/test/project-sections.browser.mjs
 apps/web/test/prompts.browser.mjs
+apps/web/test/qwen-prompts.browser.mjs
 apps/web/test/section-generation.browser.mjs
 apps/web/tsconfig.json
 apps/worker/package-lock.json
@@ -169,6 +191,8 @@ apps/worker/src/symbols/SymbolLocator.ts
 apps/worker/src/symbols/TypeScriptSymbolExtractor.ts
 apps/worker/src/worker/RunWorker.ts
 apps/worker/src/worker/ci-worker.ts
+apps/worker/test/hermes-analysis.test.ts
+apps/worker/test/hermes-client.test.ts
 apps/worker/test/symbol-locator.test.ts
 apps/worker/tsconfig.json
 deploy/r5-ci/JenkinsFixture.Dockerfile
@@ -185,6 +209,7 @@ deploy/r5-closed/acceptance.mjs
 deploy/r5-closed/compose.yaml
 deploy/r5-closed/database.sh
 deploy/r5-closed/hermes-config.py
+deploy/r5-closed/install-hermes-skills.sh
 deploy/r5-closed/jenkins-run.sh
 deploy/r5-closed/model-refusal.mjs
 deploy/r5-closed/offline-cache.py
@@ -215,11 +240,17 @@ deploy/r5-qwen/qwen-stdio.py
 deploy/r5-qwen/relay.mjs
 deploy/r5-qwen/test-relay.mjs
 deploy/r5-source/postgres.compose.yaml
+docs/DOCUMENTATION-CI.md
+docs/DOCUMENTATION-EVAL.md
+docs/DOCUMENTATION-ROADMAP.md
 docs/Decisions/0001-storage.md
 docs/Decisions/0002-mcp.md
 docs/Decisions/0003-access.md
 docs/Decisions/0004-first-environment.md
+docs/HERMES-DOCUMENTATION-RESEARCH.md
+docs/HERMES-SKILL-PILOT.md
 docs/PRODUCT.md
+docs/QWEN-RESEARCH-ROADMAP.md
 docs/R0-IDENTITY.md
 docs/R0-VALIDATION.md
 docs/R1-ACCESS.md
@@ -275,6 +306,7 @@ packages/contracts/src/knowledge.ts
 packages/contracts/src/memory-mcp.ts
 packages/contracts/src/pr-review.ts
 packages/contracts/src/prompts.ts
+packages/contracts/src/repository-analysis-prompts.ts
 packages/contracts/src/repository-analysis.ts
 packages/contracts/src/runs.ts
 packages/contracts/src/sections.ts
@@ -284,6 +316,10 @@ packages/contracts/src/skills.ts
 packages/contracts/src/vault-import.ts
 skills/obsidian-project-memory/SKILL.md
 skills/project-memory-ci/README.md
+tools/documentation-eval/corpus.mjs
+tools/documentation-eval/eval.mjs
+tools/documentation-eval/fixtures.mjs
+tools/documentation-eval/retrieve.mjs
 tools/r0-identity/.npmrc
 tools/r0-identity/check-github.ts
 tools/r0-identity/check.ts

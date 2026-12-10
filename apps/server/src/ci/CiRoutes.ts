@@ -72,6 +72,12 @@ export function registerCiRoutes(
     routes.get<{ Params: { projectId: string; id: string } }>("/api/v1/projects/:projectId/ci-runs/:id", (request) =>
       asMaintainer(request, (client, userId) => service.review(client, parse(ProjectId, request.params.projectId),
         userId, parse(z.uuid(), request.params.id)), false));
+    routes.get<{ Params: { projectId: string } }>("/api/v1/projects/:projectId/documentation/runs", (request) =>
+      asMaintainer(request, (client, userId) => service.listDocumentationRuns(client,
+        parse(ProjectId, request.params.projectId), userId), false));
+    routes.post<{ Params: { projectId: string; id: string } }>("/api/v1/projects/:projectId/documentation/runs/:id/resume", (request) =>
+      asMaintainer(request, (client, userId) => service.resumeDocumentationRun(client, parse(ProjectId, request.params.projectId),
+        userId, parse(z.uuid(), request.params.id))));
     routes.post("/internal/ci/claim", async (request, reply) => {
       const claim = await service.claim(token(request));
       return claim ?? reply.code(204).send();

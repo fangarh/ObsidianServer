@@ -4,10 +4,12 @@ import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
+import { HermesClient, hermesSectionProfile } from "../../worker/src/analysis/HermesClient.ts";
 import { App } from "../src/bootstrap/App.ts";
 import { migrate } from "../src/db/Migrations.ts";
 import { createPool } from "../src/db/Pool.ts";
 import { MarkdownParser } from "../src/documents/MarkdownParser.ts";
+import { HermesSectionAnalyzer } from "../src/generation/HermesSectionAnalyzer.ts";
 import { sectionAnalysisFixture } from "../src/generation/SectionGeneration.ts";
 import type { SectionAnalysisInput } from "../src/generation/SectionGeneration.ts";
 
@@ -100,11 +102,12 @@ test("R2.6 pins an authorized source snapshot and publishes one of two scoped pr
   const analyzed = new Map<string, SectionAnalysisInput>();
   const gates = new Map<string, { started: () => void; proceed: Promise<void> }>();
   const outputs = new Map<string, unknown>();
-  app = await App.build({
+  const config = {
     databaseUrl: databaseUrl.href,
     identity: { issuer, appOrigin: origin, clientId: "generation-test", clientSecret: "generation-test" },
     repositoryFixtureFile: fileURLToPath(new URL("../../../tools/r1-docker/repositories.json", import.meta.url)),
-  }, false, {
+  };
+  app = await App.build(config, false, {
     ...sectionAnalysisFixture,
     async analyze(input) {
       const { runId } = input.provenance;
@@ -329,4 +332,65 @@ test("R2.6 pins an authorized source snapshot and publishes one of two scoped pr
   assert.equal((await expect(200, `${path}/runs/${revoked.runId}`, owner)).status, "failed");
   await run(404, createRun(sysV2, after.id, await bindingId()));
   assert.equal((await expect(200, doc, reader)).id, after.id);
+
+  await t.test("Hermes previews retain their generation rules across activation and retries", async () => {
+    await assign(sysV2);
+    await app!.close();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const calls: { callId: string; system: string; context: string }[] = [];
+    class FixtureHermes extends HermesClient {
+      override async complete(callId: string, system: string, context: string) {
+        calls.push({ callId, system, context });
+        if (calls.length === 1) {
+          entered.resolve();
+          await release.promise;
+        }
+        return { completionId: "chatcmpl-section-rules-fixture", text: JSON.stringify({ markdown: "Результат Hermes." }) };
+      }
+    }
+    const client = new FixtureHermes(new URL("https://unused.example.test"), "fixture", "qwen-fixture");
+    app = await App.build(config, false, new HermesSectionAnalyzer(client));
+    const prompt = (await expect(200, `${platform}/prompts`, admin))
+      .find(({ purpose }: { purpose: string }) => purpose === "section-generation");
+    const promptPath = `${platform}/prompts/${prompt.id}`;
+    const initialPrompt = await expect(200, `${promptPath}/versions/${prompt.activeVersionId}`, admin);
+    const latestBindingId = await bindingId();
+    const first = { ...createRun(sysV2, after.id, latestBindingId), profileVersion: hermesSectionProfile };
+    const second = { ...first, runId: randomUUID() };
+    const editedText = "Updated output rules for the section fixture.";
+    let updatedVersionId: string;
+    try {
+      const firstReceipt = await run(202, first);
+      assert.equal(firstReceipt.provenance.modelPromptVersionId, initialPrompt.id);
+      await entered.promise;
+      updatedVersionId = (await expect(201, `${promptPath}/versions`, admin, "POST",
+        { expectedVersion: prompt.stateVersion, text: editedText })).versionId;
+      await expect(204, `${promptPath}/active`, admin, "PUT",
+        { expectedVersion: prompt.stateVersion + 1, versionId: updatedVersionId });
+      assert.deepEqual(await run(200, first), firstReceipt);
+      const secondReceipt = await run(202, second);
+      assert.equal(secondReceipt.provenance.modelPromptVersionId, updatedVersionId);
+      assert.equal(secondReceipt.provenance.modelPrompt, undefined);
+    } finally {
+      release.resolve();
+    }
+    await app.close();
+    assert.deepEqual(calls.map(({ system }) => system), [
+      initialPrompt.text + "\n\nТочный текст системы v2",
+      editedText + "\n\nТочный текст системы v2",
+    ]);
+    assert.deepEqual(calls.map(({ context }) => JSON.parse(context).userInstruction),
+      ["Точный текст пользователя", "Точный текст пользователя"]);
+    app = await App.build(config);
+    const firstResult = await run(200, first);
+    const secondResult = await run(200, second);
+    assert.equal(firstResult.status, "proposed");
+    assert.equal(secondResult.status, "proposed");
+    assert.equal(firstResult.provenance.modelPromptVersionId, initialPrompt.id);
+    assert.equal(secondResult.provenance.modelPromptVersionId, updatedVersionId);
+    assert.ok(!JSON.stringify(secondResult).includes(editedText));
+    const preview = await expect(200, secondResult.proposalHref, owner);
+    assert.equal(preview.generationProvenance.at(-1).modelPromptVersionId, updatedVersionId);
+  });
 });

@@ -50,6 +50,7 @@ mkdir "$work/release/apps/web/dist"
 cp -a apps/web/dist/. "$work/release/apps/web/dist/"
 mkdir -p "$work/release/apps/server/node_modules"
 (cd "$work/release/apps/server" && npm ci --offline --omit=dev --ignore-scripts --no-audit --no-fund)
+ln -s apps/server/node_modules "$work/release/node_modules"
 printf '%s\n' "$PRODUCT_SHA" > "$work/release/SOURCE_SHA"
 artifact="product-$PRODUCT_SHA.tar.gz"
 tar -czf "$out/$artifact" -C "$work/release" .

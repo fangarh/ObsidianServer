@@ -31,8 +31,9 @@ import { registerMemoryMcp } from "../mcp/MemoryMcpServer.ts";
 import { ProjectRepository } from "../projects/ProjectRepository.ts";
 import { registerProjectRoutes } from "../projects/ProjectRoutes.ts";
 import { ProjectService } from "../projects/ProjectService.ts";
-import { repositoryFixture } from "../projects/RepositoryMetadata.ts";
+import { repositoryMetadataSource } from "../projects/RepositoryMetadata.ts";
 import { RepositoryUrls } from "../projects/RepositoryUrls.ts";
+import { seedModelPrompts } from "../prompts/ModelPrompts.ts";
 import { registerPromptRoutes } from "../prompts/PromptRoutes.ts";
 import { PromptService } from "../prompts/PromptService.ts";
 import { SkillInstallationService } from "../skills/SkillInstallationService.ts";
@@ -68,6 +69,9 @@ export const App = {
       return reply.header("Cache-Control", "no-store").code(500).send({ error: "Internal server error" });
     });
 
+    const appOrigin = new URL(config.identity.appOrigin).origin;
+    const repositoryUrls = new RepositoryUrls(appOrigin, config.gitea, (message) => app.log.warn(message));
+    const metadata = repositoryMetadataSource(repositoryUrls, config);
     const pool = createPool(config.databaseUrl);
     let generation: SectionGeneration | undefined;
     app.addHook("onClose", async () => {
@@ -78,12 +82,11 @@ export const App = {
     try {
       const identity = createIdentity(pool, config.identity);
       await migrate(pool);
+      await seedModelPrompts(pool);
       await identity.register(app);
 
-      const appOrigin = new URL(config.identity.appOrigin).origin;
       const projectRepository = new ProjectRepository(pool);
-      const repositoryUrls = new RepositoryUrls(appOrigin, config.gitea, (message) => app.log.warn(message));
-      const projects = new ProjectService(projectRepository, repositoryFixture(config.repositoryFixtureFile, repositoryUrls));
+      const projects = new ProjectService(projectRepository, metadata);
       const documentRepository = new DocumentRepository(pool);
       const documents = new DocumentService(documentRepository);
       const comments = new CommentService(documents, new CommentRepository());
@@ -107,7 +110,7 @@ export const App = {
       if (config.repositoryAnalysisSourcesFile) {
         const snapshots = new RepositorySnapshot(await readRepositorySources(config.repositoryAnalysisSourcesFile));
         const publisher = new GeneratedDocumentPublisher(documentRepository, documents, snapshots);
-        registerCiRoutes(app, pool, new CiRunService(pool, documentRepository, snapshots, publisher),
+        registerCiRoutes(app, pool, new CiRunService(pool, documentRepository, snapshots, publisher, config.repositoryResearchBudgetBytes),
           new PrReviewService(pool, documentRepository, snapshots, appOrigin), appOrigin, identity.resolve);
       }
 
@@ -135,6 +138,7 @@ export const App = {
                    AND to_regclass('document_search') IS NOT NULL AND to_regclass('document_links') IS NOT NULL
                    AND to_regclass('document_comments') IS NOT NULL AND to_regclass('document_comment_events') IS NOT NULL
                    AND to_regclass('ci_runs') IS NOT NULL AND to_regclass('ci_document_checks') IS NOT NULL
+                   AND to_regclass('ci_documentation_plans') IS NOT NULL AND to_regclass('ci_documentation_attempts') IS NOT NULL
                    AND to_regclass('ci_pr_runs') IS NOT NULL AND to_regclass('skill_versions') IS NOT NULL
                    AND to_regclass('skill_installations') IS NOT NULL AND to_regclass('skill_ci_grants') IS NOT NULL AS ready
           `);

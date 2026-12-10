@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ProjectId } from "@project-memory/contracts/ids";
+import type { PromptVersionId } from "@project-memory/contracts/prompts";
 import { ReviewWorkerScope, prReviewProfile, reviewKey } from "@project-memory/contracts/pr-review";
 import type { PrReviewRequest, ReviewClaim, ReviewCompletion, ReviewDiff } from "@project-memory/contracts/pr-review";
 import { RegistrationScope } from "@project-memory/contracts/repository-analysis";
@@ -11,6 +12,7 @@ import { ProjectAccessPolicy, ProjectError } from "../access/ProjectAccessPolicy
 import { inTransaction } from "../db/Pool.ts";
 import type { DocumentRepository } from "../documents/DocumentRepository.ts";
 import { lockProjectMemberRole } from "../projects/ProjectRepository.ts";
+import { selectModelPrompt, selectModelPromptVersion } from "../prompts/ModelPrompts.ts";
 import { ciBinding, ciGrant, forbidden } from "./CiGrants.ts";
 import { lockCiProject, withinRegistrationScope } from "./CiRunService.ts";
 import type { RepositorySnapshot } from "./RepositorySnapshot.ts";
@@ -19,11 +21,12 @@ type Binding = Awaited<ReturnType<typeof ciBinding>>;
 type Run = {
   id: string; bindingVersion: number; request: PrReviewRequest; diff: ReviewDiff; registrationGrantId: string;
   workerGrantId: string | null; leaseId: string | null; leaseActive: boolean | null;
+  modelPromptVersionId: PromptVersionId | null;
   status: "queued" | "running" | "succeeded" | "failed"; result: StoredReview | null;
 };
 const columns = `id, binding_version AS "bindingVersion", request, diff, status, result,
   registration_grant_id AS "registrationGrantId", worker_grant_id AS "workerGrantId",
-  lease_id AS "leaseId", lease_until > clock_timestamp() AS "leaseActive"`;
+  lease_id AS "leaseId", lease_until > clock_timestamp() AS "leaseActive", model_prompt_version_id AS "modelPromptVersionId"`;
 const missing = () => new ProjectError(404, "PR review not found");
 const conflict = (message: string) => new ProjectError(409, message);
 
@@ -66,12 +69,13 @@ export class PrReviewService {
       }
       const diff = await this.#snapshots.reviewDiff(source, request);
       await ciGrant(client, token, "register");
+      const { versionId } = await selectModelPrompt(client, "pr-review");
       const { rows: [run] } = await client.query<Run>(`
         INSERT INTO ci_pr_runs (project_id, job, external_id, binding_version, profile_version,
-          pull_request_id, base_sha, head_sha, request, diff, registration_grant_id)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING ${columns}
+          pull_request_id, base_sha, head_sha, request, diff, registration_grant_id, model_prompt_version_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${columns}
       `, [...key, binding.version, request.profileVersion, request.pullRequestId, request.baseSha, request.headSha,
-        JSON.stringify(request), JSON.stringify(diff), grant.id]);
+        JSON.stringify(request), JSON.stringify(diff), grant.id, versionId]);
       return { existing: false, run: await this.#receipt(client, run, binding) };
     });
   }
@@ -94,7 +98,7 @@ export class PrReviewService {
   }
 
   async #receipt(client: PoolClient, run: Run, binding: Binding) {
-    const { id, request, status, result, bindingVersion } = run;
+    const { id, request, status, result, bindingVersion, modelPromptVersionId } = run;
     let position = result?.atCompletion;
     if (position === "current") {
       position = await this.#snapshotPosition(run, binding);
@@ -103,6 +107,7 @@ export class PrReviewService {
       }
     }
     return { id, request, key: reviewKey(request), repositoryBindingVersion: bindingVersion, status,
+      ...(modelPromptVersionId && { promptVersionId: modelPromptVersionId }),
       result: result && this.#writer.write(request, result, position!) };
   }
 
@@ -169,9 +174,10 @@ export class PrReviewService {
       `, [grant.projectId, grant.profileVersion, binding.version]);
       if (!run) return;
       const leaseId = randomUUID();
+      const modelPrompt = run.modelPromptVersionId && await selectModelPromptVersion(client, "pr-review", run.modelPromptVersionId);
       await client.query(`UPDATE ci_pr_runs SET status = 'running', worker_grant_id = $2, lease_id = $3,
         lease_until = clock_timestamp() + interval '10 minutes' WHERE id = $1`, [run.id, grant.id, leaseId]);
-      return { id: run.id, leaseId, request: run.request, diff: run.diff, documentKeys };
+      return { id: run.id, leaseId, request: run.request, diff: run.diff, documentKeys, ...(modelPrompt && { modelPrompt }) };
     });
   }
 

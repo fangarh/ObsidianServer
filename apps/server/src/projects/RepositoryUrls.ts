@@ -32,6 +32,11 @@ export class RepositoryUrls {
     this.#gitea = { ...base, instanceId };
   }
 
+  get giteaInstance() {
+    const instance = this.#gitea;
+    return instance && { instanceId: instance.instanceId, baseUrl: [instance.origin, ...instance.parts].join("/") };
+  }
+
   #giteaLocator(binding: RepositoryAddress, url: HttpsPath): string | undefined {
     const instance = this.#gitea;
     if (!instance || url.origin !== instance.origin ||

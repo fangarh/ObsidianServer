@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
+import { request } from "node:https";
 
 export const hermesRepositoryProfile = "hermes-repository.v1";
+export { hermesRepositoryResearchProfile } from "@project-memory/contracts/repository-analysis";
 export const hermesSectionProfile = "hermes-section.v1";
 export const hermesTimeoutMs = 480_000;
 
@@ -20,20 +23,15 @@ function record(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined;
 }
 
-async function responseJson(response: Response): Promise<unknown> {
-  const reader = response.body?.getReader();
-  if (!reader) throw new HermesError("invalid_analysis_output");
-  const chunks: Uint8Array[] = [];
+async function responseJson(response: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
   let length = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    length += value.byteLength;
+  for await (const chunk of response as AsyncIterable<Buffer>) {
+    length += chunk.byteLength;
     if (length > 128_000) {
-      await reader.cancel();
       throw new HermesError("invalid_analysis_output");
     }
-    chunks.push(value);
+    chunks.push(chunk);
   }
   try {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, length)));
@@ -63,20 +61,27 @@ export class HermesClient {
         { role: "user", content: user },
       ],
     });
-    if (Buffer.byteLength(body) > 96_000) throw new HermesError("invalid_analysis_output");
+    const bodyLength = Buffer.byteLength(body);
+    if (bodyLength > 96_000) throw new HermesError("invalid_analysis_output");
 
     const signal = AbortSignal.timeout(hermesTimeoutMs);
     try {
-      const response = await fetch(this.#endpoint, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${this.#key}`, "content-type": "application/json",
-          "idempotency-key": callId, "x-hermes-session-id": callId,
-        },
-        body, signal, redirect: "error",
+      // Fetch's separate header deadline can expire while Hermes is still preparing its non-streaming response.
+      const response = await new Promise<IncomingMessage>((resolve, reject) => {
+        const outgoing = request(this.#endpoint, {
+          method: "POST", agent: false, rejectUnauthorized: true, signal,
+          headers: {
+            authorization: `Bearer ${this.#key}`, "content-type": "application/json", "content-length": bodyLength,
+            accept: "application/json", "accept-encoding": "identity",
+            "idempotency-key": callId, "x-hermes-session-id": callId,
+          },
+        }, resolve);
+        outgoing.once("error", reject);
+        outgoing.once("close", () => reject(new HermesError(signal.aborted ? "analysis_timeout" : "analysis_failed")));
+        outgoing.end(body);
       });
-      if (!response.ok) {
-        await response.body?.cancel();
+      if (response.statusCode === undefined || response.statusCode < 200 || response.statusCode >= 300) {
+        response.destroy();
         throw new HermesError("analysis_failed");
       }
 
@@ -86,11 +91,11 @@ export class HermesClient {
       const choices = envelope?.choices;
       const choice = Array.isArray(choices) && choices.length === 1 ? record(choices[0]) : undefined;
       const message = record(choice?.message);
-      if (choice?.finish_reason === "error" || response.headers.get("x-hermes-completed") === "false") {
+      if (choice?.finish_reason === "error" || response.headers["x-hermes-completed"] === "false") {
         throw new HermesError("analysis_failed", completionId);
       }
       if (!completionId || envelope?.object !== "chat.completion" || envelope.model !== this.#model ||
-          response.headers.get("x-hermes-session-id") !== callId || choice?.finish_reason !== "stop" ||
+          response.headers["x-hermes-session-id"] !== callId || choice?.finish_reason !== "stop" ||
           message?.role !== "assistant" || typeof message.content !== "string" || message.tool_calls !== undefined) {
         throw new HermesError("invalid_analysis_output", completionId);
       }

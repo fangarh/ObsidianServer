@@ -63,7 +63,7 @@ export async function checkSectionGeneration({ app, playwright, origin, projectI
     await desktop.getByRole("heading", { name: "Промпты платформы" }).waitFor();
     assert.equal(await desktop.title(), "Промпты платформы — Память проектов");
     await openSettings(desktop);
-    await desktop.getByLabel("Системный промпт").selectOption(sysV2.versionId);
+    await desktop.getByRole("combobox", { name: "Системный промпт", exact: true }).selectOption(sysV2.versionId);
     await desktop.getByRole("button", { name: "Сохранить версии" }).click();
     await desktop.getByText("Версии и назначение сохранены.").waitFor();
     const noOverlay = (page) => page.locator("vite-error-overlay").count().then((count) => assert.equal(count, 0));
@@ -75,7 +75,7 @@ export async function checkSectionGeneration({ app, playwright, origin, projectI
     await mobile.getByText("Управление разделами", { exact: true }).click();
     await openSettings(mobile);
     await mobile.getByRole("button", { name: "Выбрать версии платформы" }).click();
-    assert.equal(await mobile.getByLabel("Системный промпт").inputValue(), sysV2.versionId);
+    assert.equal(await mobile.getByRole("combobox", { name: "Системный промпт", exact: true }).inputValue(), sysV2.versionId);
     await mobile.getByLabel("Пользовательский промпт").selectOption(user.versionId);
     await mobile.getByLabel("Целевой документ").selectOption("architecture/concept");
     await mobile.getByLabel("Целевой заголовок").selectOption("факты");

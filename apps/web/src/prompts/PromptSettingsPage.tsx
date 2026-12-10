@@ -5,14 +5,49 @@ import type { Resource } from "../api";
 import { SectionGenerationSettings } from "../generation/SectionGenerationSettings";
 import { catalogHref, projectHref } from "../navigation";
 import { applicationVersion, availablePlatformPrompts, promptHistory, promptList, promptPath, promptVersion } from "./api";
-import type { Kind, PromptPermissions } from "./api";
+import type { Kind, Prompt, PromptPermissions } from "./api";
 import { PromptLoadError, usePromptChange } from "./PromptFeedback";
 import { PromptPreparers, VersionAssignments, promptDate } from "./PromptGrants";
 
 const kindName = { system: "Системный", user: "Пользовательский" };
+const modelRoles = new Map<string, { group: "Qwen" | "Документация"; title: string }>([
+  ["repository-bootstrap", { group: "Qwen", title: "Первичный анализ репозитория" }],
+  ["repository-refresh", { group: "Qwen", title: "Обновление анализа репозитория" }],
+  ["repository-bootstrap-v1", { group: "Qwen", title: "Первичный анализ репозитория (профиль v1)" }],
+  ["repository-refresh-v1", { group: "Qwen", title: "Обновление анализа репозитория (профиль v1)" }],
+  ["pr-review", { group: "Qwen", title: "Ревью pull request" }],
+  ["section-generation", { group: "Qwen", title: "Системный промпт генерации разделов" }],
+  ["documentation-workflows", { group: "Документация", title: "Сценарии и бизнес-правила" }],
+  ["documentation-integrations", { group: "Документация", title: "Интерфейсы и интеграции" }],
+  ["documentation-workflows-steps", { group: "Документация", title: "Сценарии и бизнес-правила (по шагам)" }],
+  ["documentation-integrations-steps", { group: "Документация", title: "Интерфейсы и интеграции (по шагам)" }],
+]);
 const maxPromptLength = 100_000;
 type PanelProps = { path: string; revision: number; onRefresh: () => void };
-type Selection = { id: string; versionId?: string };
+type Selection = { id: string; versionId?: string; focusDetails?: boolean };
+
+function modelRole({ kind, purpose }: Prompt) {
+  return kind === "system" && purpose ? modelRoles.get(purpose) : undefined;
+}
+
+function PromptListItems({ prompts, currentId, onSelect }: {
+  prompts: Prompt[]; currentId: string | undefined; onSelect: (selection: Selection) => void;
+}) {
+  return (
+    <ul className="access-list">
+      {prompts.map((prompt) => {
+        const role = modelRole(prompt);
+        return (
+          <li key={prompt.id}>
+            <button type="button" className="open-catalog" aria-pressed={currentId === prompt.id}
+              onClick={() => onSelect({ id: prompt.id })}>{role?.title ?? prompt.title}</button>
+            {role ? null : <div>{kindName[prompt.kind]}</div>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 function CreatePrompt({ path, canManage, onRefresh, onSelect }: Omit<PanelProps, "revision"> & {
   canManage: boolean; onSelect: (selection: Selection) => void;
@@ -54,18 +89,29 @@ function PromptDetails({ path, selection, canManage, isPlatform, revision, onRef
   selection: Selection; canManage: boolean; isPlatform: boolean;
 }) {
   const { id } = selection;
+  const heading = useRef<HTMLHeadingElement>(null);
   const history = useApiResource(promptHistory(path, id), revision);
   const data = history.state === "ready" ? history.data : null;
   const [pickedVersion, pickVersion] = useState(selection.versionId);
   const [draft, setDraft] = useState<{ text: string; expectedVersion: number }>();
-  const selectedVersionId = pickedVersion ?? data?.versions[0]?.id;
+  const role = data ? modelRole(data) : undefined;
+  const selectedVersionId = pickedVersion ?? (role ? data?.activeVersionId : undefined) ?? data?.versions[0]?.id;
   const version = useApiResource(selectedVersionId ? promptVersion(path, id, selectedVersionId) : null, revision);
   const { pending, submit, feedback } = usePromptChange(onRefresh);
+  const loaded = data !== null;
+
+  useEffect(() => {
+    if (loaded && selection.focusDetails) {
+      heading.current?.focus({ preventScroll: true });
+      heading.current?.scrollIntoView();
+    }
+  }, [loaded, selection]);
 
   async function saveVersion(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft) return;
-    const result = await submit({ url: `${path}/${id}/versions`, method: "POST", body: draft }, "Новая версия сохранена.");
+    const result = await submit({ url: `${path}/${id}/versions`, method: "POST", body: draft },
+      role ? "Черновик сохранён. Чтобы применить его в новых запусках, активируйте эту версию." : "Новая версия сохранена.");
     if (result?.receipt) {
       pickVersion(result.receipt.versionId);
       setDraft(undefined);
@@ -76,21 +122,24 @@ function PromptDetails({ path, selection, canManage, isPlatform, revision, onRef
   if (data === null) return <p role="status">Загрузка истории версий…</p>;
   const byVersion = new Map(data.versions.map(({ id, number }) => [id, number]));
   const activeNumber = data.activeVersionId ? byVersion.get(data.activeVersionId) : undefined;
+  const previouslyActive = new Set(data.activations.map(({ versionId }) => versionId));
+  const activeLabel = activeNumber ? `Активная версия ${activeNumber}` : data.activeVersionId ? "Есть активная версия" : "Ожидает активации";
   const baseChanged = draft !== undefined && draft.expectedVersion !== data.stateVersion;
 
   return (
     <section className="panel access-panel" aria-labelledby="prompt-title">
-      <h2 id="prompt-title">{data.title}</h2>
-      <p>{kindName[data.kind]} · {activeNumber ? `Активная версия ${activeNumber}` : data.activeVersionId ? "Есть активная версия" : "Ожидает активации"}</p>
+      <h2 id="prompt-title" tabIndex={selection.focusDetails ? -1 : undefined} ref={heading}>{role?.title ?? data.title}</h2>
+      <p>{role?.group ?? kindName[data.kind]} · {activeLabel}</p>
       <h3>История версий</h3>
       <ol className="access-list">
         {data.versions.map(({ id: versionId, number, authorUserId, createdAt }) => (
           <li key={versionId}>
             <button type="button" className="open-catalog" aria-pressed={versionId === selectedVersionId}
               onClick={() => pickVersion(versionId)}>Версия {number}</button>
-            {data.activeVersionId === versionId ? <span className="prompt-current">Активна</span> : null}
+            {data.activeVersionId === versionId ? <span className="prompt-current">Активна</span> :
+              role && !previouslyActive.has(versionId) ? <span className="prompt-current">Черновик</span> : null}
             <time dateTime={createdAt}>{promptDate.format(new Date(createdAt))}</time>
-            <div>Автор <code>{authorUserId}</code></div>
+            {authorUserId === null ? <div>Встроенная версия</div> : <div>Автор <code>{authorUserId}</code></div>}
           </li>
         ))}
       </ol>
@@ -124,7 +173,9 @@ function PromptDetails({ path, selection, canManage, isPlatform, revision, onRef
             </div>
           ) : null}
           <div className="prompt-actions">
-            <button type="submit" className="open-catalog" disabled={pending || baseChanged}>Сохранить новую версию</button>
+            <button type="submit" className="open-catalog" disabled={pending || baseChanged}>
+              {role ? "Сохранить черновик" : "Сохранить новую версию"}
+            </button>
             <button type="button" className="open-catalog" disabled={pending} onClick={() => setDraft(undefined)}>Отменить правку</button>
           </div>
         </form>
@@ -138,7 +189,7 @@ function PromptDetails({ path, selection, canManage, isPlatform, revision, onRef
               <li key={stateVersion}>
                 <strong>{previousVersionId ? `Версия ${byVersion.get(previousVersionId)} → ` : ""}Версия {byVersion.get(versionId)}</strong>
                 <time dateTime={recordedAt}>{promptDate.format(new Date(recordedAt))}</time>
-                <div>Автор <code>{actorUserId}</code></div>
+                {actorUserId === null ? <div>Встроенная активация</div> : <div>Автор <code>{actorUserId}</code></div>}
               </li>
             ))}
           </ol>
@@ -191,11 +242,21 @@ export function PromptSettingsPage({ project, permissions, revision, onRefresh }
   const canApply = permissions.state === "ready" && permissions.data.canApply;
   const path = promptPath(project?.id);
   const list = useApiResource(allowed ? promptList(path) : null, revision);
-  const current = selection ?? (list.state === "ready" && list.data[0] ? { id: list.data[0].id } : undefined);
+  const prompts = list.state === "ready" ? list.data : [];
+  const qwen = prompts.filter((prompt) => modelRole(prompt)?.group === "Qwen");
+  const documentation = prompts.filter((prompt) => modelRole(prompt)?.group === "Документация");
+  const custom = prompts.filter((prompt) => !modelRole(prompt));
+  const hasModelPrompts = qwen.length > 0 || documentation.length > 0;
+  const first = qwen[0] ?? documentation[0] ?? custom[0];
+  const current = selection ?? (first ? { id: first.id } : undefined);
 
   useEffect(() => {
     if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
   }, []);
+
+  function choosePrompt(next: Selection) {
+    select({ ...next, focusDetails: hasModelPrompts && window.matchMedia("(max-width: 760px)").matches });
+  }
 
   return (
     <main className="catalog-main access-settings" id="main-content" tabIndex={-1}>
@@ -213,15 +274,24 @@ export function PromptSettingsPage({ project, permissions, revision, onRefresh }
         <div className="prompt-layout">
           <section className="panel access-panel" aria-labelledby="prompt-list-title">
             <h2 id="prompt-list-title">Промпты</h2>
-            <ul className="access-list">
-              {list.data.map(({ id, title, kind }) => (
-                <li key={id}>
-                  <button type="button" className="open-catalog" aria-pressed={current?.id === id}
-                    onClick={() => select({ id })}>{title}</button>
-                  <div>{kindName[kind]}</div>
-                </li>
-              ))}
-            </ul>
+            {qwen.length ? (
+              <>
+                <h3>Промпты Qwen</h3>
+                <PromptListItems prompts={qwen} currentId={current?.id} onSelect={choosePrompt} />
+              </>
+            ) : null}
+            {documentation.length ? (
+              <>
+                <h3>Документация</h3>
+                <PromptListItems prompts={documentation} currentId={current?.id} onSelect={choosePrompt} />
+              </>
+            ) : null}
+            {custom.length ? (
+              <>
+                {hasModelPrompts ? <h3>Другие промпты</h3> : null}
+                <PromptListItems prompts={custom} currentId={current?.id} onSelect={choosePrompt} />
+              </>
+            ) : null}
           </section>
           {current ? <PromptDetails key={current.id} path={path} selection={current} canManage={canManage}
             isPlatform={!project} revision={revision} onRefresh={onRefresh} /> : null}

@@ -1,5 +1,7 @@
 import type { ProjectId } from "@project-memory/contracts/ids";
-import type { PromptActivate, PromptCreate, PromptId, PromptKind, PromptSave, PromptScope, PromptVersionId } from "@project-memory/contracts/prompts";
+import type {
+  ModelPromptPurpose, PromptActivate, PromptCreate, PromptEntity, PromptId, PromptKind, PromptSave, PromptScope, PromptVersionId,
+} from "@project-memory/contracts/prompts";
 import type { Pool, PoolClient } from "pg";
 import { ProjectAccessPolicy, ProjectError, projectNotFound } from "../access/ProjectAccessPolicy.ts";
 import type { ProjectActor } from "../access/ProjectAccessPolicy.ts";
@@ -12,23 +14,18 @@ export type PromptAccess = {
   projectId: ProjectId | null;
   permissions: { canManage: boolean; canPrepare: boolean; canApply: boolean };
 };
-type Prompt = {
-  id: PromptId;
-  kind: PromptKind;
-  title: string;
-  stateVersion: number;
-  activeVersionId: PromptVersionId | null;
-};
-type VersionInfo = { id: PromptVersionId; number: number; authorUserId: string; createdAt: Date };
+type PromptRow = Omit<PromptEntity, "purpose"> & { purpose: ModelPromptPurpose | null };
+type VersionInfo = { id: PromptVersionId; number: number; authorUserId: string | null; createdAt: Date };
 type Version = VersionInfo & { text: string };
-type Activation = { stateVersion: number; versionId: PromptVersionId; previousVersionId: PromptVersionId | null; actorUserId: string; recordedAt: Date };
+type Activation = { stateVersion: number; versionId: PromptVersionId; previousVersionId: PromptVersionId | null;
+  actorUserId: string | null; recordedAt: Date };
 type ProjectAssignment = {
   id: string; projectId: ProjectId; projectName: string; grantedBy: string; grantedAt: Date;
   revokedBy: string | null; revokedAt: Date | null;
 };
 type AvailableVersion = { promptId: PromptId; kind: PromptKind; title: string; versionId: PromptVersionId; number: number };
 
-const promptColumns = `p.id, p.kind, p.title, p.state_version AS "stateVersion", p.active_version_id AS "activeVersionId"`;
+const promptColumns = `p.id, p.kind, p.title, p.purpose, p.state_version AS "stateVersion", p.active_version_id AS "activeVersionId"`;
 const versionColumns = `v.id, v.number, v.author_user_id AS "authorUserId", v.created_at AS "createdAt"`;
 const visiblePrompt = `p.project_id IS NOT DISTINCT FROM $1::uuid
     AND ($2 OR ($3 AND p.kind = 'user' AND p.created_by = $4))`;
@@ -39,6 +36,10 @@ function promptNotFound() {
 
 function assertAllowed(allowed: boolean) {
   if (!allowed) throw new ProjectError(403, "Forbidden");
+}
+
+function promptEntity({ purpose, ...prompt }: PromptRow): PromptEntity {
+  return purpose === null ? prompt : { ...prompt, purpose };
 }
 
 export class PromptService {
@@ -69,10 +70,10 @@ export class PromptService {
 
   async list({ client, projectId, userId, permissions }: PromptAccess) {
     assertAllowed(permissions.canManage || permissions.canPrepare);
-    const { rows } = await client.query<Prompt>(`
+    const { rows } = await client.query<PromptRow>(`
       SELECT ${promptColumns} FROM prompts p WHERE ${visiblePrompt} ORDER BY lower(p.title), p.id
     `, [projectId, permissions.canManage, permissions.canPrepare, userId]);
-    return rows;
+    return rows.map(promptEntity);
   }
 
   async create({ client, projectId, userId, permissions }: PromptAccess, input: PromptCreate) {
@@ -84,12 +85,12 @@ export class PromptService {
   }
 
   async #prompt({ client, projectId, userId, permissions }: PromptAccess, id: PromptId, write = false) {
-    const { rows: [prompt] } = await client.query<Prompt>(`
+    const { rows: [prompt] } = await client.query<PromptRow>(`
       SELECT ${promptColumns} FROM prompts p WHERE ${visiblePrompt} AND p.id = $5
       ${write ? "FOR UPDATE" : "FOR SHARE"}
     `, [projectId, permissions.canManage, permissions.canPrepare, userId, id]);
     if (!prompt) throw promptNotFound();
-    return prompt;
+    return promptEntity(prompt);
   }
 
   async history(access: PromptAccess, id: PromptId) {

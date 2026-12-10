@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { ProjectId, RepositoryBinding } from "@project-memory/contracts/ids";
 import { ReviewWorkerScope, prReviewProfile } from "@project-memory/contracts/pr-review";
-import { ProfileVersion, RegistrationScope, RepositoryRef, WorkerScope } from "@project-memory/contracts/repository-analysis";
+import {
+  documentationProfile, ProfileVersion, RegistrationScope, RepositoryRef, usesRepositoryResearch, WorkerScope,
+} from "@project-memory/contracts/repository-analysis";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { ProjectAccessPolicy, ProjectError } from "../access/ProjectAccessPolicy.ts";
@@ -49,6 +51,13 @@ export async function issueCiGrant(client: PoolClient, projectId: ProjectId, use
   if (!binding) throw forbidden();
   const review = request.action === "register" ? request.scope.modes.includes("pr-review") : "mode" in request.scope;
   if (review !== (request.profileVersion === prReviewProfile) || (review && binding.provider !== "gitea")) throw forbidden();
+  const page = documentationProfile(request.profileVersion);
+  if (page && request.action === "work" &&
+      (!("targets" in request.scope) || request.scope.targets.length !== 1 ||
+        request.scope.targets[0].key !== page.key || request.scope.targets[0].kind !== "documentation" ||
+        request.scope.targets[0].publish)) throw forbidden();
+  if (!usesRepositoryResearch(request.profileVersion) && request.action === "work" && "targets" in request.scope &&
+      request.scope.targets.some(({ researchHints }) => researchHints !== undefined)) throw forbidden();
   if (request.action === "register" &&
       RepositoryRef.safeParse(`refs/heads/${binding.defaultBranch}`).data !== request.scope.ref) throw forbidden();
   const token = (request.action === "register" ? "pmci_" : "pmcw_") + randomBytes(32).toString("base64url");

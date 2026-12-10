@@ -8,6 +8,7 @@ import { CommentPanel } from "../comments/CommentPanel";
 import { selectedQuote } from "../comments/selection";
 import { documentTitle } from "../documents/api";
 import type { ProjectSearch } from "../documents/api";
+import { DocumentationRuns } from "../documents/DocumentationRuns";
 import { CompactOutline, DocumentNavigation } from "../documents/DocumentNavigation";
 import { DocumentLoadError, DocumentReader } from "../documents/DocumentReader";
 import { MarkdownEditor } from "../documents/MarkdownEditor";
@@ -139,6 +140,7 @@ export function ProjectPage({
         {sections.state === "error" ? <DocumentLoadError onRetry={onRetry}>Не удалось загрузить разделы проекта.</DocumentLoadError> : null}
         {canManageSections ? <SectionSettings projectId={project.id} documents={documents} onRefresh={onRetry} onNavigate={navigate}
           revision={revision} /> : null}
+        {canManageSections ? <DocumentationRuns projectId={project.id} revision={revision} onNavigate={navigate} /> : null}
         {query ? (
           <ProjectSearchResults projectId={project.id} query={query} search={search} onNavigate={navigate} onRetry={onRetry} />
         ) : documentKey ? (
