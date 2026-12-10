@@ -240,6 +240,7 @@ deploy/r5-qwen/qwen-stdio.py
 deploy/r5-qwen/relay.mjs
 deploy/r5-qwen/test-relay.mjs
 deploy/r5-source/postgres.compose.yaml
+docs/DEPLOY-EXISTING-INFRA.md
 docs/DOCUMENTATION-CI.md
 docs/DOCUMENTATION-EVAL.md
 docs/DOCUMENTATION-ROADMAP.md
