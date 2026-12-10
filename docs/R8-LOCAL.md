@@ -35,6 +35,7 @@ docker buildx build --network=none --pull=false --load \
 
 ```bash
 export R1_PROJECT="obsidian-r8-verify-$(date -u +%s)"
+export R1_API_PORT R1_OIDC_PORT R1_SUBNET
 export R1_FIXTURE_DB_PASSWORD="$(openssl rand -hex 24)"
 export R1_FIXTURE_OIDC_SECRET="$(openssl rand -hex 32)"
 export R1_FIXTURE_DATABASE_URL="postgresql://obsidian_r1:${R1_FIXTURE_DB_PASSWORD}@postgres:5432/obsidian_r1"
@@ -57,11 +58,12 @@ python3 tools/r1-docker/check.py --web --seed-web
 
 Первый запуск применяет миграции 001–021. Повтор подтверждает актуальность схемы. Сценарий `--seed-web` создаёт три синтетических проекта, проверяет OIDC, HTML оболочку, статические файлы и одинаковый HTTP 404 для скрытого и отсутствующего проекта.
 
-На хосте с Microsoft Edge и Playwright 1.65.2 укажите полный путь к `playwright-core/index.mjs` в `$playwright`. Используйте тот же порт приложения, порт издателя и скопированный публичный сертификат.
+На хосте с Microsoft Edge и Playwright 1.65.2 укажите полный путь к `playwright-core/index.mjs` в `$playwright`. Используйте тот же порт приложения, порт издателя и скопированный публичный сертификат. Укажите полный путь к `fixture-ca.pem` в `$fixtureCa`, чтобы Node.js мог проверить TLS при перехвате запросов Playwright.
 
 ```powershell
 node apps/web/test/project-navigation.browser.mjs $appOrigin $issuerOrigin `
   $playwright $fixtureCert $evidenceDirectory
+$env:NODE_EXTRA_CA_CERTS = $fixtureCa
 node tools/r8/navigation-races.browser.mjs $appOrigin $issuerOrigin `
   $playwright $fixtureCert $evidenceDirectory
 ```
